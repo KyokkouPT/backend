@@ -1,8 +1,17 @@
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ConfigError, loadConfig } from "../config.js";
 import { createDb } from "./db.js";
 import { runMigrations } from "./migrate.js";
 import { seedDatabase } from "./seed.js";
+
+export function resolveSeedPassword(configured: string | null): {
+  password: string;
+  generated: boolean;
+} {
+  if (configured !== null) return { password: configured, generated: false };
+  return { password: randomBytes(18).toString("base64url"), generated: true };
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -10,10 +19,15 @@ async function main(): Promise<void> {
 
   try {
     await runMigrations(db, config.databaseDriver);
-    const summary = await seedDatabase(db, { password: config.seedPassword });
+    const { password, generated } = resolveSeedPassword(config.seedPassword);
+    const summary = await seedDatabase(db, { password });
     console.log("seed complete:", summary);
     console.log("开发账号：lightbringer / root（admin）、axue（user）");
-    console.log(`密码来自 SEED_PASSWORD（当前长度 ${config.seedPassword.length}）`);
+    if (generated) {
+      console.log(`随机 seed 密码（只显示一次，请立即保存）：${password}`);
+    } else {
+      console.log(`密码来自 SEED_PASSWORD（长度 ${String(password.length)}）`);
+    }
   } finally {
     await db.destroy();
   }

@@ -3,10 +3,9 @@ import { z } from "zod";
 
 /**
  * 环境变量校验。覆盖启动、数据库、会话、seed 与可选 SMTP。
- * 生产环境必须显式提供 SESSION_SECRET 与 SEED_PASSWORD，否则拒绝启动。
+ * 生产环境必须显式提供 SESSION_SECRET，否则拒绝启动。
  */
 const DEV_SESSION_SECRET = "dev-only-insecure-session-secret-change-me-32";
-const DEV_SEED_PASSWORD = "kyokkou-dev";
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -27,7 +26,8 @@ const envSchema = z.object({
   TRACKER_PUBLIC_URL: z.string().url().optional(),
 
   SESSION_SECRET: z.string().min(32).default(DEV_SESSION_SECRET),
-  SEED_PASSWORD: z.string().min(8).max(200).default(DEV_SEED_PASSWORD),
+  /** 可选：显式指定 seed 密码；未设置时 seed CLI 随机生成并打印。 */
+  SEED_PASSWORD: z.string().min(8).max(200).optional(),
 
   /** 生产默认给 Cookie 加 Secure；本地/内网 HTTP 测试可显式关闭。 */
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
@@ -65,7 +65,7 @@ export type AppConfig = {
   baseUrl: string;
   trackerBaseUrl: string;
   sessionSecret: string;
-  seedPassword: string;
+  seedPassword: string | null;
   instanceId: string;
   cookieSecure: boolean;
   trustProxy: boolean;
@@ -92,9 +92,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (data.NODE_ENV === "production") {
     if (data.SESSION_SECRET === DEV_SESSION_SECRET) {
       throw new ConfigError("SESSION_SECRET must be set to a unique value in production");
-    }
-    if (data.SEED_PASSWORD === DEV_SEED_PASSWORD) {
-      throw new ConfigError("SEED_PASSWORD must be changed in production");
     }
   }
 
@@ -128,7 +125,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     baseUrl: data.KYOKKOU_BASE_URL.replace(/\/+$/, ""),
     trackerBaseUrl: (data.TRACKER_PUBLIC_URL ?? data.KYOKKOU_BASE_URL).replace(/\/+$/, ""),
     sessionSecret: data.SESSION_SECRET,
-    seedPassword: data.SEED_PASSWORD,
+    seedPassword: data.SEED_PASSWORD ?? null,
     instanceId:
       data.INSTANCE_ID ??
       `${hostname()}:${String(process.pid)}:${Math.random().toString(36).slice(2, 8)}`,

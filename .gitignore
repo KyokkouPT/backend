@@ -4,7 +4,8 @@ data/
 coverage/
 .env
 .env.*
-!.env.example
+!.env.development.example
+!.env.production.example
 *.log
 *.tsbuildinfo
 .DS_Store

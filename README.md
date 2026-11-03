@@ -40,14 +40,14 @@ backend/
 
 ```bash
 pnpm install
-cp .env.example .env        # Windows: Copy-Item .env.example .env
+cp .env.development.example .env   # Windows: Copy-Item .env.development.example .env
 pnpm migrate                # 建表（server 启动时也会自动跑一次）
 pnpm seed                   # 开发数据（可重复执行）
 pnpm dev                    # http://127.0.0.1:31001
 curl http://127.0.0.1:31001/api/v1/health
 ```
 
-seed 开发账号（密码由 `SEED_PASSWORD` 控制，默认 `kyokkou-dev`）：
+seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，并在 seed 输出中只显示一次；设置时使用该值）：
 
 | 用户名 | 角色 | 说明 |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ seed 开发账号（密码由 `SEED_PASSWORD` 控制，默认 `kyokkou-dev`）�
 | `INSTANCE_ID` | 自动生成 | 多实例部署时每个后端实例的唯一标识，用于 cron 租约 |
 | `KYOKKOU_BASE_URL` | `http://localhost:31002` | 公开前端地址（announce/download/RSS 链接）；不要用 `BASE_URL` |
 | `SESSION_SECRET` | 开发默认值 | 32+ 字节；生产未替换会拒绝启动 |
-| `SEED_PASSWORD` | `kyokkou-dev` | seed 账号密码；生产未替换会拒绝启动 |
+| `SEED_PASSWORD` | 无（随机生成） | 仅 `pnpm seed` 使用；设置则用该密码，否则随机生成并只打印一次。生产不 seed，因此生产模板不包含此项 |
 
 ## 数据库与迁移
 
@@ -183,7 +183,7 @@ seed 开发账号（密码由 `SEED_PASSWORD` 控制，默认 `kyokkou-dev`）�
 - 发送器基于 nodemailer（标准 SMTP），连接/握手超时 5s、socket 10s。
 - 站内通知始终写库；邮件按用户偏好异步发送：`kind` 映射到 `email_review` / `email_hnr` / `email_invite` / `email_social` / `email_weekly`，未列出的 kind 不发邮件；未配置 SMTP 或偏好关闭直接跳过。
 - 发送失败只写 `smtp send failed` warn 日志并返回 false，不阻塞 API；停用/封禁用户不发邮件。
-- 开发环境通常不配置 SMTP；`.env.example` 有示例配置。
+- 开发环境通常不配置 SMTP；`.env.development.example` 有示例配置。
 
 ## 本地无 `X-Kyou-Secret`
 
