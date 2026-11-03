@@ -1,7 +1,7 @@
 import { buildApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createDb } from "./db/db.js";
-import { currentSchemaVersion, runMigrations } from "./db/migrate.js";
+import { currentSchemaVersion, resolveDatabaseDialect, runMigrations } from "./db/migrate.js";
 import { settleHnr } from "./lib/hnr.js";
 import { initSchedulers, stopSchedulers } from "./lib/scheduler.js";
 import { processQueuedStaffMessageJobs } from "./routes/staff-messages.js";
@@ -31,7 +31,11 @@ async function main(): Promise<void> {
   const db = createDb({ driver: config.databaseDriver, url: config.databaseUrl });
 
   try {
-    const applied = await runMigrations(db, config.databaseDriver);
+    const dialect = await resolveDatabaseDialect(db, config.databaseDriver);
+    console.log(
+      `database dialect: ${dialect}${dialect !== config.databaseDriver ? ` (auto-detected from ${config.databaseDriver})` : ""}`,
+    );
+    const applied = await runMigrations(db, dialect);
     if (applied.length > 0) {
       console.log(
         `applied ${String(applied.length)} migration(s), schema version ${String(await currentSchemaVersion(db))}`,

@@ -75,7 +75,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `NODE_ENV` | `development` | production 下强制校验 secret |
 | `HOST` / `PORT` | `127.0.0.1` / `31001` | 只监听本机，生产由 Nginx 反代 |
 | `LOG_LEVEL` | `info` | fatal…trace |
-| `DATABASE_DRIVER` | `sqlite` | sqlite / mysql / mariadb / postgres |
+| `DATABASE_DRIVER` | `sqlite` | sqlite / mysql / mariadb / postgres；`mysql` 自动探测 MariaDB，`mariadb` 强制指定 |
 | `DATABASE_URL` | `file:./data/kyokkou.db` | mysql:// 或 postgres:// |
 | `INSTANCE_ID` | 自动生成 | 多实例部署时每个后端实例的唯一标识，用于 cron 租约 |
 | `KYOKKOU_BASE_URL` | `http://localhost:31002` | 公开前端地址（announce/download/RSS 链接）；不要用 `BASE_URL` |
@@ -85,6 +85,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 ## 数据库与迁移
 
 - 迁移在 `src/db/migrations/NNN_name.ts`，按 `version` 顺序执行，记录在 `schema_migrations`。
+- `DATABASE_DRIVER=mysql` 会在启动/迁移时自动探测服务端是 MySQL 还是 MariaDB；需要强制时用 `mariadb`。`pnpm db:check` 会显示实际识别的方言。
 - 当前：001_init 到 028_class_recovery_bands（011 魔力公式/浮点/零魔；012 调度租约与索引；013 DB 化 Tracker peers；014 用户名规则与颗粒化 user_edit 权限；015 管理组默认字段清理；016 魔力值商店/H&R 机会/头衔；017 邀请预注册邮箱；018 邀请预注册用户名；019 邀请码统一大写；020 Tracker 会话流量；021 站内信群发任务；022 考核/任务系统；023 考核自动发现；024 做种积分；025 运营设置权限；026 受限等级恢复规则；027 等级奖励只发一次；028 受限恢复分段）。
 - SQLite 只支持单实例；多实例必须 MySQL/MariaDB/PostgreSQL，详见 `../docs/23-performance-multi-instance.md`。
 - SQLite / PostgreSQL 的迁移在一个事务里；MySQL/MariaDB 的 DDL 非事务，失败会明确抛错，重试前需人工检查。

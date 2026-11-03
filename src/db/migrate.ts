@@ -6,6 +6,30 @@ import type { DatabaseDriver } from "../config.js";
 
 export type AppliedMigration = { version: number; name: string };
 
+/** MariaDB 的 version() 形如 `11.4.2-MariaDB-...`。 */
+export function isMariaDbVersion(version: string): boolean {
+  return /mariadb/i.test(version);
+}
+
+/**
+ * `DATABASE_DRIVER=mysql` 时自动探测服务端是 MySQL 还是 MariaDB；
+ * 显式 `mariadb` / `postgres` / `sqlite` 不探测，保留强制覆盖能力。
+ */
+export async function resolveDatabaseDialect(
+  db: Db,
+  configured: DatabaseDriver,
+): Promise<DatabaseDriver> {
+  if (configured !== "mysql") return configured;
+  try {
+    const result = await sql<{ version: string }>`select version() as version`.execute(db);
+    const version = String(result.rows[0]?.version ?? "");
+    return isMariaDbVersion(version) ? "mariadb" : "mysql";
+  } catch {
+    // 连接/权限问题交给后续迁移明确报错；这里不要掩盖。
+    return "mysql";
+  }
+}
+
 async function withMigrationLock<T>(
   db: Db,
   dialect: DatabaseDriver,
@@ -95,9 +119,10 @@ async function runMigrationsUnlocked(
 
 export async function runMigrations(
   db: Db,
-  dialect: DatabaseDriver,
+  configuredDialect: DatabaseDriver,
   list: Migration[] = migrations,
 ): Promise<AppliedMigration[]> {
+  const dialect = await resolveDatabaseDialect(db, configuredDialect);
   return withMigrationLock(db, dialect, () => runMigrationsUnlocked(db, dialect, list));
 }
 

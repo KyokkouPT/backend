@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { ConfigError, loadConfig } from "../config.js";
 import { createDb } from "./db.js";
-import { currentSchemaVersion, runMigrations } from "./migrate.js";
+import { currentSchemaVersion, resolveDatabaseDialect, runMigrations } from "./migrate.js";
 
 const TABLES = [
   "instance_meta",
@@ -26,8 +26,10 @@ async function main(): Promise<void> {
   const db = createDb({ driver: config.databaseDriver, url: config.databaseUrl });
 
   try {
-    await runMigrations(db, config.databaseDriver);
-    console.log(`driver   : ${config.databaseDriver}`);
+    const dialect = await resolveDatabaseDialect(db, config.databaseDriver);
+    await runMigrations(db, dialect);
+    const detected = dialect !== config.databaseDriver ? ` (detected ${dialect})` : "";
+    console.log(`driver   : ${config.databaseDriver}${detected}`);
     console.log(`database : ${config.databaseUrl}`);
     console.log(`schema   : version ${await currentSchemaVersion(db)}`);
 
