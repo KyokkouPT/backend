@@ -23,7 +23,9 @@ async function main(): Promise<void> {
     const summary = await seedDatabase(db, { password });
     console.log("seed complete:", summary);
     console.log("开发账号：lightbringer / root（admin）、axue（user）");
-    if (generated) {
+    if (summary.users === 0) {
+      console.log("没有新建 seed 账号；已存在账号的密码不会被 seed 覆盖。");
+    } else if (generated) {
       console.log(`随机 seed 密码（只显示一次，请立即保存）：${password}`);
     } else {
       console.log(`密码来自 SEED_PASSWORD（长度 ${String(password.length)}）`);
