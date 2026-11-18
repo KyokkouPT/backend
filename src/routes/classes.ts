@@ -501,29 +501,56 @@ export function classRoutes(deps: { db: Db }): FastifyPluginAsync {
       const auth = requirePerm(request, PERMISSIONS.staffClasses);
       assertCsrf(request, auth.session);
       const body = parseOrThrow(updateClassRecoveryBandsBody, request.body ?? {});
-      for (const band of body.items) {
+      if (body.items.length === 0) {
+        throw badRequest("invalid_recovery_band", "至少保留一个受限恢复分段");
+      }
+      const bands = [...body.items].sort(
+        (a, b) => a.min_download_bytes - b.min_download_bytes,
+      );
+      let previousMax: number | null = null;
+      for (const [index, band] of bands.entries()) {
         if (band.max_download_bytes !== null && band.max_download_bytes <= band.min_download_bytes) {
           throw badRequest("invalid_recovery_band", "恢复分段的下载量上限必须大于下限");
         }
+        if (index > 0) {
+          if (previousMax === null) {
+            throw badRequest("invalid_recovery_band", "无上限分段之后不能继续配置分段");
+          }
+          if (band.min_download_bytes < previousMax) {
+            throw badRequest("invalid_recovery_band", "恢复分段不能重叠");
+          }
+          if (band.min_download_bytes > previousMax) {
+            throw badRequest("invalid_recovery_band", "恢复分段之间不能有空洞");
+          }
+        }
+        if (index < bands.length - 1 && band.max_download_bytes === null) {
+          throw badRequest("invalid_recovery_band", "只有最后一个分段可以不设上限");
+        }
+        previousMax = band.max_download_bytes;
       }
+      if (previousMax !== null) {
+        throw badRequest("invalid_recovery_band", "最后一个恢复分段必须不设上限");
+      }
+      const normalized = bands.map((band, index) => ({
+        ...band,
+        display_order: (index + 1) * 10,
+      }));
       const now = Date.now();
       await db.transaction().execute(async (trx) => {
         await trx.deleteFrom("class_recovery_bands").execute();
-        if (body.items.length > 0) {
-          await trx
-            .insertInto("class_recovery_bands")
-            .values(
-              body.items.map((band) => ({
-                min_download_bytes: band.min_download_bytes,
-                max_download_bytes: band.max_download_bytes,
-                min_ratio: band.min_ratio,
-                display_order: band.display_order,
-                created_at: now,
-                updated_at: now,
-              })),
-            )
-            .execute();
-        }
+        await trx
+          .insertInto("class_recovery_bands")
+          .values(
+            normalized.map((band) => ({
+              min_download_bytes: band.min_download_bytes,
+              max_download_bytes: band.max_download_bytes,
+              min_ratio: band.min_ratio,
+              display_order: band.display_order,
+              created_at: now,
+              updated_at: now,
+            })),
+          )
+          .execute();
       });
       await db
         .insertInto("audit_logs")
@@ -532,13 +559,13 @@ export function classRoutes(deps: { db: Db }): FastifyPluginAsync {
           action: "classes.recovery_bands.update",
           target_type: "settings",
           target_id: "class_recovery_bands",
-          detail_json: JSON.stringify({ count: body.items.length }),
+          detail_json: JSON.stringify({ count: normalized.length }),
           ip: request.ip,
           created_at: now,
         })
         .execute();
       return classRecoveryBandsResponse.parse({
-        items: body.items.map((band, index) => ({ ...band, id: index + 1 })),
+        items: normalized.map((band, index) => ({ ...band, id: index + 1 })),
       });
     });
 

@@ -554,6 +554,44 @@ describe("class system", () => {
       },
     });
     expect(invalid.statusCode).toBe(400);
+
+    const gap = await ctx.app.inject({
+      method: "PUT",
+      url: `${API_PREFIX}/staff/classes/recovery-bands`,
+      headers: { cookie: admin.cookieHeader, "x-csrf-token": admin.csrfToken },
+      payload: {
+        items: [
+          { min_download_bytes: 0, max_download_bytes: 50, min_ratio: 0.4, display_order: 10 },
+          { min_download_bytes: 100, max_download_bytes: null, min_ratio: 0.5, display_order: 20 },
+        ],
+      },
+    });
+    expect(gap.statusCode).toBe(400);
+
+    const overlap = await ctx.app.inject({
+      method: "PUT",
+      url: `${API_PREFIX}/staff/classes/recovery-bands`,
+      headers: { cookie: admin.cookieHeader, "x-csrf-token": admin.csrfToken },
+      payload: {
+        items: [
+          { min_download_bytes: 0, max_download_bytes: 100, min_ratio: 0.4, display_order: 10 },
+          { min_download_bytes: 50, max_download_bytes: null, min_ratio: 0.5, display_order: 20 },
+        ],
+      },
+    });
+    expect(overlap.statusCode).toBe(400);
+
+    const capped = await ctx.app.inject({
+      method: "PUT",
+      url: `${API_PREFIX}/staff/classes/recovery-bands`,
+      headers: { cookie: admin.cookieHeader, "x-csrf-token": admin.csrfToken },
+      payload: {
+        items: [
+          { min_download_bytes: 0, max_download_bytes: 100, min_ratio: 0.4, display_order: 10 },
+        ],
+      },
+    });
+    expect(capped.statusCode).toBe(400);
   });
 
   it("validates cron expressions and their minimum interval", () => {
