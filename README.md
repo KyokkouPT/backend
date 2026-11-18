@@ -29,7 +29,7 @@ backend/
 │   ├── lib/                # bencode/.torrent、查询、通知、邮件、H&R、魔力、downhash、TOTP、申诉、problem+json
 │   ├── tracker/            # 原始 query 解析、内存 peer 注册表、announce 持久化
 │   └── routes/             # health / auth / site / me / torrents / staff / notifications / tracker / economy / invites / requests / top / users / settings / staff-admin / appeals / reports / staff-settings
-├── test/                   # vitest（76 条）
+├── test/                   # vitest（157 条）
 ├── vendor/contracts/       # 共享 DTO/zod（复制维护）
 ├── vendor/config/          # 站点设置 schema 与默认值
 ├── data/                   # 运行时 SQLite（git 忽略）
@@ -63,7 +63,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `pnpm build` | `tsc -p tsconfig.build.json` 输出到 `dist/` |
 | `pnpm start` | 用 tsx 加载器运行 `dist/server.js`（原因见下） |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm test` | vitest（76 条：认证/CSRF、bootstrap/home/rules/me、目录筛选、上传审核、下载原始字节、通知、Tracker/compact/H&R、兑换/幂等/冻结、RSS/downhash、邀请注册、求种悬赏、排行/主页、迁移/seed 幂等、2FA/设置、Staff 处置/举报/申诉、站点设置/分区、SMTP 配置与邮件偏好） |
+| `pnpm test` | vitest（157 条：认证/CSRF、bootstrap/home/rules/me、目录筛选、上传审核、下载原始字节、通知、Tracker/compact/H&R、兑换/幂等/冻结、RSS/downhash、邀请注册、求种悬赏、排行/主页、迁移/seed 幂等、2FA/设置、Staff 处置/举报/申诉、站点设置/分区、SMTP 配置与邮件偏好） |
 | `pnpm migrate` | 执行未应用的迁移 |
 | `pnpm seed` | 幂等 seed |
 | `pnpm db:check` | 打印驱动、schema 版本与各表行数 |
