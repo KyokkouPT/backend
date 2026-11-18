@@ -733,4 +733,91 @@ describe("class system", () => {
     });
     expect(forbiddenHistory.statusCode).toBe(403);
   });
+
+  it("cascades multiple demotions in one recalc run", async () => {
+    const target = await userId("axue");
+    const slugs = ["advanced", "member", "user"];
+    const classRows = await ctx.db
+      .selectFrom("classes")
+      .select(["id", "slug", "demote_grace_days"])
+      .where("slug", "in", slugs)
+      .execute();
+    const originalUser = await ctx.db
+      .selectFrom("users")
+      .select(["class_id", "uploaded", "downloaded", "class_locked_until", "demote_due_at"])
+      .where("id", "=", target)
+      .executeTakeFirstOrThrow();
+    const advanced = classRows.find((row) => row.slug === "advanced");
+    if (!advanced) throw new Error("advanced class missing");
+
+    try {
+      await ctx.db
+        .updateTable("classes")
+        .set({ demote_grace_days: 0 })
+        .where("slug", "in", slugs)
+        .execute();
+      await ctx.db
+        .updateTable("users")
+        .set({
+          class_id: Number(advanced.id),
+          class_key: "advanced",
+          uploaded: 30 * 1024 ** 3,
+          downloaded: 100 * 1024 ** 3,
+          class_locked_until: null,
+          demote_due_at: null,
+        })
+        .where("id", "=", target)
+        .execute();
+
+      const beforeHistory = await ctx.db
+        .selectFrom("user_class_history")
+        .select((eb) => eb.fn.countAll<number>().as("count"))
+        .where("user_id", "=", target)
+        .executeTakeFirst();
+
+      const run = await ctx.app.inject({
+        method: "POST",
+        url: `${API_PREFIX}/staff/classes/recalc`,
+        headers: { cookie: admin.cookieHeader, "x-csrf-token": admin.csrfToken },
+        payload: {},
+      });
+      expect(run.statusCode).toBe(200);
+      expect((run.json() as { demoted: number }).demoted).toBeGreaterThanOrEqual(3);
+
+      const row = await ctx.db
+        .selectFrom("users as u")
+        .innerJoin("classes as c", "c.id", "u.class_id")
+        .select("c.slug")
+        .where("u.id", "=", target)
+        .executeTakeFirstOrThrow();
+      expect(row.slug).toBe("leechwarn");
+
+      const afterHistory = await ctx.db
+        .selectFrom("user_class_history")
+        .select((eb) => eb.fn.countAll<number>().as("count"))
+        .where("user_id", "=", target)
+        .executeTakeFirst();
+      expect(Number(afterHistory?.count ?? 0) - Number(beforeHistory?.count ?? 0)).toBeGreaterThanOrEqual(3);
+    } finally {
+      for (const row of classRows) {
+        await ctx.db
+          .updateTable("classes")
+          .set({ demote_grace_days: Number(row.demote_grace_days) })
+          .where("id", "=", row.id)
+          .execute();
+      }
+      await ctx.db
+        .updateTable("users")
+        .set({
+          class_id: originalUser.class_id,
+          class_key: "user",
+          uploaded: Number(originalUser.uploaded),
+          downloaded: Number(originalUser.downloaded),
+          class_locked_until: originalUser.class_locked_until,
+          demote_due_at: originalUser.demote_due_at,
+        })
+        .where("id", "=", target)
+        .execute();
+    }
+  });
 });

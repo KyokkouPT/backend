@@ -318,13 +318,18 @@ export async function runClassRecalc(db: Db, options: RecalcOptions): Promise<Re
 
       const historyUser = { id: Number(user.id), class_id: user.class_id, username: user.username };
 
-      // ---- 降级判定（仅当前等级允许自动降级） ----
-      const demotion = decideDemotion(ctx, current, user as RecalcUser, metrics);
-      const demoteTarget: ClassRow | null = demotion.target;
-      const demoteReason = demotion.reason ?? "";
+      // ---- 降级判定：同轮可连续降级，直到满足当前等级或落到受限 ----
+      let demoteCursor: ClassRow = current;
+      let demotedThisUser = false;
+      let stopForGrace = false;
 
-      if (demoteTarget && Number(demoteTarget.rank) < Number(current.rank)) {
-        const graceDays = Number(current.demote_grace_days);
+      for (let guard = 0; guard < classes.length; guard += 1) {
+        const demotion = decideDemotion(ctx, demoteCursor, user as RecalcUser, metrics);
+        const demoteTarget: ClassRow | null = demotion.target;
+        const demoteReason = demotion.reason ?? "";
+        if (!demoteTarget || Number(demoteTarget.rank) >= Number(demoteCursor.rank)) break;
+
+        const graceDays = Number(demoteCursor.demote_grace_days);
         if (graceDays > 0) {
           const dueAt = user.demote_due_at === null ? null : Number(user.demote_due_at);
           if (dueAt === null) {
@@ -337,21 +342,26 @@ export async function runClassRecalc(db: Db, options: RecalcOptions): Promise<Re
             await notifyClassChange(db, {
               userId: Number(user.id),
               kind: "demote_warning",
-              oldName: current.name,
+              oldName: demoteCursor.name,
               newName: demoteTarget.name,
               reason: demoteReason,
               date: new Date(due).toISOString().slice(0, 10),
             });
-            continue;
+            stopForGrace = true;
+            break;
           }
-          if (dueAt > now) continue;
+          if (dueAt > now) {
+            stopForGrace = true;
+            break;
+          }
         }
 
+        const fromClass = demoteCursor;
         await db.transaction().execute(async (trx) => {
           await applyClassChange(trx, {
             user: historyUser,
-            fromClass: current,
-            toClass: demoteTarget as ClassRow,
+            fromClass,
+            toClass: demoteTarget,
             source: "auto",
             reason: demoteReason,
             actorId: options.actorId,
@@ -361,13 +371,20 @@ export async function runClassRecalc(db: Db, options: RecalcOptions): Promise<Re
         await notifyClassChange(db, {
           userId: Number(user.id),
           kind: "demote",
-          oldName: current.name,
+          oldName: fromClass.name,
           newName: demoteTarget.name,
           reason: demoteReason,
         });
         demoted += 1;
-        continue;
+        demotedThisUser = true;
+        historyUser.class_id = Number(demoteTarget.id);
+        demoteCursor = demoteTarget;
+        user.demote_due_at = null;
+
+        if (demoteTarget.slug === "leechwarn") break;
       }
+
+      if (demotedThisUser || stopForGrace) continue;
 
       if (user.demote_due_at !== null) {
         await db.updateTable("users").set({ demote_due_at: null }).where("id", "=", user.id).execute();
