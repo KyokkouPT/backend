@@ -228,16 +228,32 @@ export function missingConditions(rule: ClassRule | null, metrics: UserMetrics):
     .map((condition) => {
       const label = METRIC_LABELS[condition.metric] ?? condition.metric;
       const raw = metrics[condition.metric as keyof UserMetrics];
+      const bytesMetric =
+        condition.metric === "uploaded" ||
+        condition.metric === "downloaded" ||
+        condition.metric === "raw_uploaded" ||
+        condition.metric === "raw_downloaded";
+      const formatBytes = (value: number): string => {
+        const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+        let scaled = value;
+        let unit = 0;
+        while (scaled >= 1024 && unit < units.length - 1) {
+          scaled /= 1024;
+          unit += 1;
+        }
+        return `${scaled.toFixed(unit >= 3 ? 2 : 0)} ${units[unit] ?? "B"}`;
+      };
       const current =
         condition.metric === "ratio" && metrics.downloaded <= 0
           ? "∞"
           : typeof raw === "number" && Number.isFinite(raw)
-            ? String(Math.round(raw * 100) / 100)
+            ? bytesMetric
+              ? formatBytes(raw)
+              : String(Math.round(raw * 100) / 100)
             : "—";
-      const target =
-        condition.metric === "uploaded" || condition.metric === "downloaded"
-          ? `${String(condition.value)} ${condition.unit ?? "GB"}`
-          : String(condition.value);
+      const target = bytesMetric
+        ? `${String(condition.value)} ${condition.unit ?? "GB"}`
+        : String(condition.value);
       return `${label}需 ${condition.op} ${target}（当前 ${current}）`;
     });
 }
