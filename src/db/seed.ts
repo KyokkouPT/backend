@@ -423,7 +423,16 @@ async function findId(
   return row ? Number(row.id) : null;
 }
 
-export async function seedDatabase(db: Db, options: { password: string }): Promise<SeedSummary> {
+export type SeedOptions = {
+  password: string;
+  /**
+   * 开发环境专用：强制把该用户提升为最高权限 owner 并覆盖密码。
+   * 生产环境不允许使用（seed-cli 已拦截）。
+   */
+  forceOwner?: { username: string } | undefined;
+};
+
+export async function seedDatabase(db: Db, options: SeedOptions): Promise<SeedSummary> {
   const now = Date.now();
   const summary: SeedSummary = {
     users: 0,
@@ -538,6 +547,71 @@ export async function seedDatabase(db: Db, options: { password: string }): Promi
     const id = await findId(db, "users", "username", user.username);
     if (id === null) throw new Error(`user ${user.username} missing after upsert`);
     userIds.set(user.username, id);
+  }
+
+  // 开发环境：强制重置最高权限管理员（owner）的密码与等级
+  if (options.forceOwner) {
+    const username = options.forceOwner.username.trim().toLowerCase();
+    if (!username) throw new Error("forceOwner.username 不能为空");
+    const ownerClass =
+      classBySlug.get("owner") ?? classBySlug.get("sysop") ?? classBySlug.get("user");
+    const passwordHash = await hashPassword(options.password);
+    const before = await findId(db, "users", "username", username);
+
+    if (before === null) {
+      await db
+        .insertInto("users")
+        .values({
+          username,
+          email: `${username}@example.com`,
+          email_verified_at: now,
+          password_hash: passwordHash,
+          passkey: randomBytes(16).toString("hex"),
+          role: "admin",
+          class_key: ownerClass?.slug ?? "owner",
+          class_id: ownerClass ? Number(ownerClass.id) : null,
+          warnings: 0,
+          raw_uploaded: 0,
+          raw_downloaded: 0,
+          invite_balance: ownerClass?.invite_quota ?? 0,
+          max_class_once: ownerClass ? Number(ownerClass.id) : 1,
+          class_locked_until: null,
+          demote_due_at: null,
+          status: "active",
+          uploaded: 0,
+          downloaded: 0,
+          bonus: 0,
+          seed_points: 0,
+          seedtime: 0,
+          invited_by: null,
+          created_at: now,
+          last_seen_at: now,
+          bonus_frozen_until: null,
+          last_bonus_at: now,
+        })
+        .execute();
+      summary.users += 1;
+    } else {
+      await db
+        .updateTable("users")
+        .set({
+          password_hash: passwordHash,
+          role: "admin",
+          class_key: ownerClass?.slug ?? "owner",
+          class_id: ownerClass ? Number(ownerClass.id) : null,
+          status: "active",
+          email_verified_at: now,
+          max_class_once: ownerClass ? Number(ownerClass.id) : 1,
+          class_locked_until: null,
+          demote_due_at: null,
+        })
+        .where("id", "=", before)
+        .execute();
+    }
+
+    const forcedId = before ?? (await findId(db, "users", "username", username));
+    if (forcedId === null) throw new Error(`user ${username} missing after forceOwner`);
+    await db.deleteFrom("sessions").where("user_id", "=", forcedId).execute();
   }
 
   // 标签

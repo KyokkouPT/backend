@@ -67,6 +67,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `pnpm test:docker` | 在 Docker 中启动两个 Mailpit，并运行 typecheck、全量测试和 build；测试环境使用 Docker，主项目运行不依赖 Docker |
 | `pnpm migrate` | 执行未应用的迁移 |
 | `pnpm seed` | 幂等 seed（**仅限 development/test**；production 与已安装实例会直接拒绝） |
+| `pnpm seed --force-owner <用户名>` | 开发环境强制把该用户设为最高权限 owner 并覆盖密码（`SEED_PASSWORD`），同时撤销其全部会话 |
 | `pnpm db:check` | 打印驱动、schema 版本与各表行数 |
 
 ## 环境变量
@@ -204,6 +205,27 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 - 即使 `NODE_ENV` 不是 production，只要实例已安装（`instance_meta=ready` 且已有用户），seed 同样拒绝执行。
 
 生产环境如需在 setup 之外补充管理员，请用 Staff → 用户管理，或 `pnpm admin:create`。
+
+### 开发环境：强制重置最高权限管理员
+
+开发/联调时如果忘记了管理员密码，可以强制把任意用户提升为最高权限 `owner` 并覆盖密码：
+
+```powershell
+# SEED_PASSWORD 为空时会随机生成并打印一次
+pnpm seed --force-owner lightbringer
+# 或显式指定
+$env:SEED_PASSWORD="dev-password"; pnpm seed --force-owner=lightbringer
+```
+
+该命令会把目标用户设置为：
+
+- `role=admin`
+- `class_key=owner`（rank 160，拥有全部权限）
+- `status=active`、`email_verified_at` 重置为当前时间
+- `password_hash` 覆盖为 `SEED_PASSWORD`
+- 撤销该用户全部登录会话
+
+生产环境不受影响：`pnpm seed` 在 `NODE_ENV=production` 下会直接报错退出。
 
 ## 注册邮箱验证（可配置）
 

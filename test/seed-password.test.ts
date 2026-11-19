@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertSeedAllowed, resolveSeedPassword } from "../src/db/seed-cli.js";
+import { assertSeedAllowed, parseForceOwner, resolveSeedPassword } from "../src/db/seed-cli.js";
 
 describe("seed password resolution", () => {
   it("uses an explicit SEED_PASSWORD without printing a generated one", () => {
@@ -25,5 +25,22 @@ describe("seed guard", () => {
   it("allows development and test environments", () => {
     expect(() => assertSeedAllowed("development")).not.toThrow();
     expect(() => assertSeedAllowed("test")).not.toThrow();
+  });
+});
+
+describe("--force-owner parsing", () => {
+  it("accepts both argument forms and lowercases the username", () => {
+    expect(parseForceOwner(["--force-owner", "LightBringer"])).toBe("lightbringer");
+    expect(parseForceOwner(["--force-owner=Root"])).toBe("root");
+  });
+
+  it("returns null when the flag is absent", () => {
+    expect(parseForceOwner([])).toBeNull();
+    expect(parseForceOwner(["seed"])).toBeNull();
+  });
+
+  it("rejects a missing value", () => {
+    expect(() => parseForceOwner(["--force-owner"])).toThrow();
+    expect(() => parseForceOwner(["--force-owner="])).toThrow();
   });
 });
