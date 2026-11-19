@@ -190,6 +190,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
           .values({
             username,
             email,
+            email_verified_at: now,
             password_hash: passwordHash,
             passkey,
             role: body.role ?? "user",

@@ -22,6 +22,9 @@ export const registrationSettings = z.object({
   closed_registration_mode: z.enum(["auto", "form", "message"]).default("auto"),
   invite_require_email: z.boolean().default(false),
   invite_require_username: z.boolean().default(false),
+  /** NexusPHP 语义：email=邮件验证；admin=待管理员审核；automatic=注册即生效。 */
+  verification: z.enum(["email", "admin", "automatic"]).default("automatic"),
+  verification_token_ttl_hours: z.number().int().min(1).max(720).default(48),
 });
 
 export const passwordResetSettings = z.object({
@@ -166,6 +169,8 @@ export const DEFAULT_SETTINGS: Settings = {
     closed_registration_mode: "auto",
     invite_require_email: false,
     invite_require_username: false,
+    verification: "automatic",
+    verification_token_ttl_hours: 48,
   },
   password_reset: {
     enabled: true,

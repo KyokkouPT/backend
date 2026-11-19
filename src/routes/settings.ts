@@ -11,12 +11,14 @@ import {
   updateMeSettingsBody,
   updatePreferencesBody,
 } from "@kyokkou/contracts";
+import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { deleteAllSessionsOfUser, sha256 } from "../auth/session.js";
 import { HttpProblem, badRequest, conflict } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
+import { issueEmailVerification } from "../lib/email-verification.js";
 import {
   generateRecoveryCodes,
   generateTotpSecret,
@@ -58,9 +60,9 @@ const DEFAULT_PREFERENCES = {
   searchable: 1,
 };
 
-export function settingsRoutes(deps: { db: Db }): FastifyPluginAsync {
+export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
-    const { db } = deps;
+    const { db, config } = deps;
 
     app.get(`${API_PREFIX}/me/settings`, async (request) => {
       const auth = requireAuth(request);
@@ -96,6 +98,7 @@ export function settingsRoutes(deps: { db: Db }): FastifyPluginAsync {
 
       if (!body.email && !body.password) throw badRequest("nothing_to_update", "没有需要修改的内容");
 
+      let emailChanged = false;
       if (body.email) {
         const email = body.email.trim().toLowerCase();
         const existing = await db
@@ -105,7 +108,26 @@ export function settingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           .where("id", "!=", Number(auth.user.id))
           .executeTakeFirst();
         if (existing) throw conflict("email_taken", "邮箱已被使用");
-        await db.updateTable("users").set({ email }).where("id", "=", Number(auth.user.id)).execute();
+        if (email !== auth.user.email) {
+          const settings = await loadSettings(db);
+          if (settings.registration.verification === "email") {
+            // email 模式：改邮箱后必须重新验证，并停用当前会话。
+            await db
+              .updateTable("users")
+              .set({ email, email_verified_at: null, status: "pending_email" })
+              .where("id", "=", Number(auth.user.id))
+              .execute();
+            await issueEmailVerification(db, config, settings.registration, {
+              id: Number(auth.user.id),
+              username: auth.user.username,
+              email,
+            });
+            await deleteAllSessionsOfUser(db, Number(auth.user.id));
+            emailChanged = true;
+          } else {
+            await db.updateTable("users").set({ email }).where("id", "=", Number(auth.user.id)).execute();
+          }
+        }
       }
 
       if (body.password) {
@@ -123,7 +145,7 @@ export function settingsRoutes(deps: { db: Db }): FastifyPluginAsync {
         return { ok: true, sessions_revoked: true };
       }
 
-      return { ok: true, sessions_revoked: false };
+      return { ok: true, sessions_revoked: emailChanged || Boolean(body.password) };
     });
 
     app.post(`${API_PREFIX}/me/passkey/rotate`, async (request) => {

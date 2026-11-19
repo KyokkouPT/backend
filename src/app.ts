@@ -122,7 +122,7 @@ export function buildApp(deps: AppDeps, options: FastifyServerOptions = {}): Fas
   app.register(requestRoutes({ db: deps.db }));
   app.register(topRoutes({ db: deps.db }));
   app.register(userRoutes({ db: deps.db }));
-  app.register(settingsRoutes({ db: deps.db }));
+  app.register(settingsRoutes({ db: deps.db, config: deps.config }));
   app.register(staffAdminRoutes({ db: deps.db }));
   app.register(staffMessageRoutes({ db: deps.db }));
   app.register(assessmentRoutes({ db: deps.db }));

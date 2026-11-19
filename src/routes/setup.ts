@@ -96,6 +96,7 @@ export function setupRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginA
             .values({
               username,
               email,
+              email_verified_at: now,
               password_hash: passwordHash,
               passkey,
               role: "admin",

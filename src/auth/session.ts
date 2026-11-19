@@ -81,8 +81,8 @@ export async function resolveSessionByToken(db: Db, token: string): Promise<Auth
     .where("id", "=", session.user_id)
     .executeTakeFirst();
 
-  // 封禁用户立即失效；停用用户可以登录，但权限为空。
-  if (!user || user.status === "banned") {
+  // 封禁用户立即失效；未验证/待审账号不该有会话。
+  if (!user || user.status === "banned" || user.status === "pending" || user.status === "pending_email") {
     if (user) await db.deleteFrom("sessions").where("id", "=", session.id).execute();
     return null;
   }

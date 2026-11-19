@@ -8,7 +8,7 @@
 - 端口：`31001`
 - 校验：zod 3
 
-> 当前进度：Phase 5 纵切（2FA + 账号设置 + 密码找回 + Staff 审核/举报/反作弊/审计/申诉 + 站点设置/分区编辑 + SMTP 邮件通知）。健康检查、配置、三库连接、迁移（001–029）、seed、认证/CSRF、site/bootstrap/home/rules/me、目录/上传/下载、审核与通知、announce/scrape、H&R、魔力值/兑换、RSS/downhash、邀请注册、求种悬赏、排行/主页、TOTP 2FA、设置与偏好、举报/反作弊/审计/申诉、站点设置与分区编辑、标准 SMTP 邮件通知已实现；MySQL/PG 实跑与部署验证尚未完成。
+> 当前进度：Phase 5 纵切（2FA + 账号设置 + 密码找回 + Staff 审核/举报/反作弊/审计/申诉 + 站点设置/分区编辑 + SMTP 邮件通知）。健康检查、配置、三库连接、迁移（001–030）、seed、认证/CSRF、site/bootstrap/home/rules/me、目录/上传/下载、审核与通知、announce/scrape、H&R、魔力值/兑换、RSS/downhash、邀请注册、求种悬赏、排行/主页、TOTP 2FA、设置与偏好、举报/反作弊/审计/申诉、站点设置与分区编辑、标准 SMTP 邮件通知已实现；MySQL/PG 实跑与部署验证尚未完成。
 
 ## 目录
 
@@ -178,6 +178,22 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 - RSS enclosure 使用 `uid|JWT` 形式的 downhash（HS256，key = sha256(SESSION_SECRET + passkey)），下载无需 Cookie。
 
 > **Tracker 也走前端**：announce/scrape 由前端 `server.mjs` 在 Next 之前用原始 `req.url` 转发（保留 percent-encoding），本地经 `http://127.0.0.1:31002/announce/...` 即可验证；生产只需要一条 Nginx `location /` → 前端 31002（或直连后端 31001）。
+
+## 注册邮箱验证（可配置）
+
+`registration.verification` 支持三档（NexusPHP 语义）：
+
+| 值 | 行为 |
+| --- | --- |
+| `automatic` | 注册即生效，直接登录（默认，保持既有行为） |
+| `email` | 注册后发送验证邮件，`pending_email` 状态下不能登录；验证通过后转 `active` |
+| `admin` | 注册后进入 `pending`，等待管理员审核 |
+
+- 入口：`POST /api/v1/auth/verify-email`、`POST /api/v1/auth/verify-email/resend`。
+- token 只存 SHA-256，一次性、可配置有效期（`verification_token_ttl_hours`，1–720 小时）。
+- 防枚举：重发接口对不存在账号返回相同 200 响应。
+- `email` 模式下修改邮箱会把账号重新置为 `pending_email`，强制重新验证并撤销会话。
+- 迁移 030 会把存量用户标记为已验证，避免升级后账号被锁死。
 
 ## 密码找回（可配置）
 

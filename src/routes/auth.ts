@@ -10,7 +10,12 @@ import {
   passwordResetCompleteBody,
   passwordResetRequest,
   passwordResetRequestResponse,
+  resendVerificationBody,
+  resendVerificationResponse,
   signupRequest,
+  signupResponse,
+  verifyEmailBody,
+  verifyEmailResponse,
 } from "@kyokkou/contracts";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
@@ -40,6 +45,13 @@ import {
   requestPasswordReset,
   resetPasswordWithToken,
 } from "../lib/password-reset.js";
+import {
+  assertVerificationMailerIfNeeded,
+  initialStatusFor,
+  issueEmailVerification,
+  resendEmailVerification,
+  verifyEmailToken,
+} from "../lib/email-verification.js";
 
 const CAPTCHA_COOKIE = "kp_captcha";
 
@@ -121,6 +133,12 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         if (user.status === "banned") {
           throw new HttpProblem(403, "account_banned", "账号已被封禁，请通过申诉入口提交申诉");
         }
+        if (user.status === "pending_email") {
+          throw new HttpProblem(403, "email_unverified", "邮箱尚未验证，请先点击验证邮件中的链接");
+        }
+        if (user.status === "pending") {
+          throw new HttpProblem(403, "pending_review", "账号正在等待管理员审核");
+        }
         if (user.status !== "active" && user.status !== "suspended") {
           throw new HttpProblem(403, "account_unavailable", "账号当前不可登录");
         }
@@ -195,6 +213,32 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
     );
 
     app.post(
+      `${API_PREFIX}/auth/verify-email`,
+      { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+      async (request) => {
+        assertCsrf(request, null);
+        const body = parseOrThrow(verifyEmailBody, request.body ?? {});
+        const result = await verifyEmailToken(db, body.token);
+        return verifyEmailResponse.parse({ ok: true, username: result.username });
+      },
+    );
+
+    app.post(
+      `${API_PREFIX}/auth/verify-email/resend`,
+      { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+      async (request) => {
+        assertCsrf(request, null);
+        const body = parseOrThrow(resendVerificationBody, request.body ?? {});
+        const settings = await loadSettings(db);
+        await resendEmailVerification(db, config, settings.registration, body.identifier);
+        return resendVerificationResponse.parse({
+          ok: true,
+          message: "如果该账号需要邮箱验证，我们已重新发送验证邮件。",
+        });
+      },
+    );
+
+    app.post(
       `${API_PREFIX}/auth/signup`,
       { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
       async (request, reply) => {
@@ -208,6 +252,8 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         if (!settings.registration.open && !settings.registration.invite_registration_enabled) {
           throw new HttpProblem(403, "registration_closed", "站点当前关闭注册");
         }
+        const outcome = initialStatusFor(settings.registration.verification);
+        assertVerificationMailerIfNeeded(settings.registration.verification);
 
         const inviteCode = body.invite_code?.trim().toUpperCase() ?? "";
         if (!settings.registration.open && inviteCode.length === 0) {
@@ -269,6 +315,7 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
             .values({
               username,
               email,
+              email_verified_at: outcome.mode === "email" ? null : now,
               password_hash: passwordHash,
               passkey,
               role: "user",
@@ -281,7 +328,7 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
               max_class_once: defaultClass ? Number(defaultClass.id) : 1,
               class_locked_until: null,
               demote_due_at: null,
-              status: "active",
+              status: outcome.status,
               uploaded: 0,
               downloaded: 0,
               bonus: 0,
@@ -346,6 +393,33 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
           }
         }
 
+        // email 验证模式：注册后发验证邮件，但不建立会话。
+        if (outcome.mode === "email") {
+          await issueEmailVerification(db, config, settings.registration, {
+            id: Number(user.id),
+            username: user.username,
+            email: user.email,
+          });
+          return reply.status(201).send(
+            signupResponse.parse({
+              user: toUserSummary(user, defaultClass),
+              verification: "email",
+              message: "注册成功，请查收验证邮件后完成邮箱验证。",
+            }),
+          );
+        }
+
+        // admin 待审模式：同样不建立会话，等 Staff 处理。
+        if (outcome.mode === "admin") {
+          return reply.status(201).send(
+            signupResponse.parse({
+              user: toUserSummary(user, defaultClass),
+              verification: "admin",
+              message: "注册成功，账号正在等待管理员审核。",
+            }),
+          );
+        }
+
         const session = await createSession(db, Number(user.id), {
           ip: request.ip,
           userAgent: request.headers["user-agent"],
@@ -355,9 +429,11 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         reply.setCookie(CSRF_COOKIE, session.csrfToken, { ...cookieBase, httpOnly: false });
 
         return reply.status(201).send(
-          loginResponse.parse({
+          signupResponse.parse({
             user: toUserSummary(user, defaultClass),
             csrf_token: session.csrfToken,
+            verification: "automatic",
+            message: "注册成功。",
           }),
         );
       },

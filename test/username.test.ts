@@ -117,6 +117,10 @@ describe("username migration", () => {
         .alterTable("users")
         .addColumn("max_class_once", "integer", (col) => col.notNull().defaultTo(1))
         .execute();
+      await db.schema
+        .alterTable("users")
+        .addColumn("email_verified_at", "bigint")
+        .execute();
       await seedDatabase(db, { password: TEST_PASSWORD });
       await db.updateTable("users").set({ username: "Alice" }).where("username", "=", "lightbringer").execute();
       await db.updateTable("users").set({ username: "alice" }).where("username", "=", "root").execute();

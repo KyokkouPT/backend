@@ -49,6 +49,7 @@ async function main(): Promise<void> {
           .values({
             username,
             email,
+            email_verified_at: now,
             password_hash: passwordHash,
             passkey: randomBytes(16).toString("hex"),
             role: "admin",

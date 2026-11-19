@@ -20,6 +20,7 @@ const TABLES = [
   "snatches",
   "audit_logs",
   "password_resets",
+  "email_verifications",
 ] as const;
 
 async function main(): Promise<void> {

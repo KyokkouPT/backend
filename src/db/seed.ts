@@ -509,6 +509,7 @@ export async function seedDatabase(db: Db, options: { password: string }): Promi
         .values({
           username: user.username,
           email: user.email,
+          email_verified_at: now,
           password_hash: await hashPassword(options.password),
           passkey: randomBytes(16).toString("hex"),
           role: user.role,

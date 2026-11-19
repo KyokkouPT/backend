@@ -122,6 +122,7 @@ export interface UsersTable {
   id: Generated<number>;
   username: string;
   email: string;
+  email_verified_at: number | null;
   password_hash: string;
   passkey: string;
   role: Role;
@@ -573,6 +574,16 @@ export interface AssessmentProgressTable {
   updated_at: number;
 }
 
+export interface EmailVerificationsTable {
+  id: Generated<number>;
+  user_id: number;
+  email: string;
+  token_hash: string;
+  expires_at: number;
+  used_at: number | null;
+  created_at: number;
+}
+
 export interface PasswordResetsTable {
   id: Generated<number>;
   user_id: number;
@@ -631,4 +642,5 @@ export interface Database {
   username_changes: UsernameChangesTable;
   user_credits: UserCreditsTable;
   password_resets: PasswordResetsTable;
+  email_verifications: EmailVerificationsTable;
 }
