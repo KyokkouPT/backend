@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveSeedPassword } from "../src/db/seed-cli.js";
+import { assertSeedAllowed, resolveSeedPassword } from "../src/db/seed-cli.js";
 
 describe("seed password resolution", () => {
   it("uses an explicit SEED_PASSWORD without printing a generated one", () => {
@@ -14,5 +14,16 @@ describe("seed password resolution", () => {
     expect(first.password.length).toBeGreaterThanOrEqual(16);
     expect(second.generated).toBe(true);
     expect(first.password).not.toBe(second.password);
+  });
+});
+
+describe("seed guard", () => {
+  it("refuses to seed a production environment", () => {
+    expect(() => assertSeedAllowed("production")).toThrow(/生产环境禁止执行 pnpm seed/);
+  });
+
+  it("allows development and test environments", () => {
+    expect(() => assertSeedAllowed("development")).not.toThrow();
+    expect(() => assertSeedAllowed("test")).not.toThrow();
   });
 });

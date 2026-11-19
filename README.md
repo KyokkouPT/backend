@@ -66,7 +66,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `pnpm test` | vitest（170 条：认证/CSRF、密码找回、bootstrap/home/rules/me、目录筛选、上传审核、下载原始字节、通知、Tracker/compact/H&R、兑换/幂等/冻结、RSS/downhash、邀请注册、求种悬赏、排行/主页、迁移/seed 幂等、2FA/设置、Staff 处置/举报/申诉、站点设置/分区、SMTP 配置与邮件偏好） |
 | `pnpm test:docker` | 在 Docker 中启动两个 Mailpit，并运行 typecheck、全量测试和 build；测试环境使用 Docker，主项目运行不依赖 Docker |
 | `pnpm migrate` | 执行未应用的迁移 |
-| `pnpm seed` | 幂等 seed |
+| `pnpm seed` | 幂等 seed（**仅限 development/test**；production 与已安装实例会直接拒绝） |
 | `pnpm db:check` | 打印驱动、schema 版本与各表行数 |
 
 ## 环境变量
@@ -81,7 +81,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `INSTANCE_ID` | 自动生成 | 多实例部署时每个后端实例的唯一标识，用于 cron 租约 |
 | `KYOKKOU_BASE_URL` | `http://localhost:31002` | 公开前端地址（announce/download/RSS 链接）；不要用 `BASE_URL` |
 | `SESSION_SECRET` | 开发默认值 | 32+ 字节；生产未替换会拒绝启动 |
-| `SEED_PASSWORD` | 无（随机生成） | 仅 `pnpm seed` 使用；设置则用该密码，否则随机生成并只打印一次。生产不 seed，因此生产模板不包含此项 |
+| `SEED_PASSWORD` | 无（随机生成） | 仅 `pnpm seed` 使用；设置则用该密码，否则随机生成并只打印一次。生产环境禁止 seed，因此生产模板不包含此项 |
 
 ## 数据库与迁移
 
@@ -178,6 +178,32 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 - RSS enclosure 使用 `uid|JWT` 形式的 downhash（HS256，key = sha256(SESSION_SECRET + passkey)），下载无需 Cookie。
 
 > **Tracker 也走前端**：announce/scrape 由前端 `server.mjs` 在 Next 之前用原始 `req.url` 转发（保留 percent-encoding），本地经 `http://127.0.0.1:31002/announce/...` 即可验证；生产只需要一条 Nginx `location /` → 前端 31002（或直连后端 31001）。
+
+## 首次安装与管理员账号
+
+**唯一受支持的正式初始化路径是 `/setup` 安装向导**，由运营者在浏览器里填写站点名与第一个管理员账号：
+
+1. `pnpm migrate`
+2. 启动后端与前端
+3. 打开 `/setup`，填写站点信息 + 管理员用户名/邮箱/密码
+4. 安装完成后自动以该管理员身份登录
+
+`instance_meta.install_state=ready` 只由 setup 向导写入。
+
+### 为什么生产环境禁止 `pnpm seed`
+
+`pnpm seed` 是**开发演示数据**工具，会：
+
+- 创建 `lightbringer` / `root` 两个演示管理员；
+- 写入演示种子、公告、分区；
+- 把 `instance_meta` 置为 `ready`。
+
+一旦 seed 先跑过，setup 向导就再也不会出现，正式管理员只能来自 `SEED_PASSWORD`。因此：
+
+- `NODE_ENV=production` 时 `pnpm seed` 直接报错退出；
+- 即使 `NODE_ENV` 不是 production，只要实例已安装（`instance_meta=ready` 且已有用户），seed 同样拒绝执行。
+
+生产环境如需在 setup 之外补充管理员，请用 Staff → 用户管理，或 `pnpm admin:create`。
 
 ## 注册邮箱验证（可配置）
 
