@@ -8,7 +8,7 @@
 - 端口：`31001`
 - 校验：zod 3
 
-> 当前进度：Phase 5 纵切（2FA + 账号设置 + Staff 审核/举报/反作弊/审计/申诉 + 站点设置/分区编辑 + SMTP 邮件通知）。健康检查、配置、三库连接、迁移（001–007）、seed、认证/CSRF、site/bootstrap/home/rules/me、目录/上传/下载、审核与通知、announce/scrape、H&R、魔力值/兑换、RSS/downhash、邀请注册、求种悬赏、排行/主页、TOTP 2FA、设置与偏好、举报/反作弊/审计/申诉、站点设置与分区编辑、标准 SMTP 邮件通知已实现；MySQL/PG 实跑与部署验证尚未完成。
+> 当前进度：Phase 5 纵切（2FA + 账号设置 + 密码找回 + Staff 审核/举报/反作弊/审计/申诉 + 站点设置/分区编辑 + SMTP 邮件通知）。健康检查、配置、三库连接、迁移（001–029）、seed、认证/CSRF、site/bootstrap/home/rules/me、目录/上传/下载、审核与通知、announce/scrape、H&R、魔力值/兑换、RSS/downhash、邀请注册、求种悬赏、排行/主页、TOTP 2FA、设置与偏好、举报/反作弊/审计/申诉、站点设置与分区编辑、标准 SMTP 邮件通知已实现；MySQL/PG 实跑与部署验证尚未完成。
 
 ## 目录
 
@@ -63,7 +63,8 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 | `pnpm build` | `tsc -p tsconfig.build.json` 输出到 `dist/` |
 | `pnpm start` | 用 tsx 加载器运行 `dist/server.js`（原因见下） |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm test` | vitest（157 条：认证/CSRF、bootstrap/home/rules/me、目录筛选、上传审核、下载原始字节、通知、Tracker/compact/H&R、兑换/幂等/冻结、RSS/downhash、邀请注册、求种悬赏、排行/主页、迁移/seed 幂等、2FA/设置、Staff 处置/举报/申诉、站点设置/分区、SMTP 配置与邮件偏好） |
+| `pnpm test` | vitest（170 条：认证/CSRF、密码找回、bootstrap/home/rules/me、目录筛选、上传审核、下载原始字节、通知、Tracker/compact/H&R、兑换/幂等/冻结、RSS/downhash、邀请注册、求种悬赏、排行/主页、迁移/seed 幂等、2FA/设置、Staff 处置/举报/申诉、站点设置/分区、SMTP 配置与邮件偏好） |
+| `pnpm test:docker` | 在 Docker 中启动两个 Mailpit，并运行 typecheck、全量测试和 build；测试环境使用 Docker，主项目运行不依赖 Docker |
 | `pnpm migrate` | 执行未应用的迁移 |
 | `pnpm seed` | 幂等 seed |
 | `pnpm db:check` | 打印驱动、schema 版本与各表行数 |
@@ -178,6 +179,14 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 
 > **Tracker 也走前端**：announce/scrape 由前端 `server.mjs` 在 Next 之前用原始 `req.url` 转发（保留 percent-encoding），本地经 `http://127.0.0.1:31002/announce/...` 即可验证；生产只需要一条 Nginx `location /` → 前端 31002（或直连后端 31001）。
 
+## 密码找回（可配置）
+
+- 入口：`POST /api/v1/auth/password/request`、`POST /api/v1/auth/password/reset`。
+- 请求接口对存在/不存在账号返回相同 200 响应；token 只存 SHA-256，默认 60 分钟过期、一次性使用。
+- 同邮箱冷却、同 IP 小时限额、开关和有效期由 Staff 设置页的 `password_reset` 组控制。
+- 改密成功后撤销该用户全部会话，并作废其余未使用 token；2FA 配置和恢复码不受影响。
+- 邮件通过现有 SMTP 通道发送；SMTP 未配置时接口返回 `503 mail_unavailable`，不会伪装成已发送。
+
 ## SMTP 邮件通知（可选）
 
 - 配置 `SMTP_HOST` + `SMTP_FROM` 即启用；`SMTP_USER`/`SMTP_PASS` 必须成对配置；`SMTP_PORT` 默认 587（`SMTP_SECURE=true` 时 465）。
@@ -185,6 +194,7 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 - 站内通知始终写库；邮件按用户偏好异步发送：`kind` 映射到 `email_review` / `email_hnr` / `email_invite` / `email_social` / `email_weekly`，未列出的 kind 不发邮件；未配置 SMTP 或偏好关闭直接跳过。
 - 发送失败只写 `smtp send failed` warn 日志并返回 false，不阻塞 API；停用/封禁用户不发邮件。
 - 开发环境通常不配置 SMTP；`.env.development.example` 有示例配置。
+- SMTP 集成测试：`pnpm test:docker`。Compose 启动两个 Mailpit：`smtp-primary` 验证密码找回真实收件，`smtp-reject` 验证正确认证成功与错误认证失败。
 
 ## 本地无 `X-Kyou-Secret`
 

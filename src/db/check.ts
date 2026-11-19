@@ -19,6 +19,7 @@ const TABLES = [
   "announcements",
   "snatches",
   "audit_logs",
+  "password_resets",
 ] as const;
 
 async function main(): Promise<void> {

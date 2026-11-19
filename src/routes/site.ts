@@ -50,6 +50,10 @@ function toSiteIdentity(settings: Settings, version: string): SiteIdentity {
       requests: false,
     },
     registration: settings.registration,
+    password_reset: {
+      enabled: settings.password_reset.enabled,
+      token_ttl_minutes: settings.password_reset.token_ttl_minutes,
+    },
     footer: {
       copyright: `© ${year} ${settings.site.name}`,
       icp: null,

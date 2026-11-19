@@ -13,7 +13,12 @@ export type TestContext = {
   password: string;
 };
 
-export async function createTestContext(options: { seed?: boolean } = {}): Promise<TestContext> {
+export async function createTestContext(
+  options: {
+    seed?: boolean;
+    rateLimit?: { max: number; timeWindow: string } | false;
+  } = {},
+): Promise<TestContext> {
   const db = createDb({ driver: "sqlite", url: ":memory:" });
   await runMigrations(db, "sqlite");
 
@@ -29,7 +34,11 @@ export async function createTestContext(options: { seed?: boolean } = {}): Promi
     DATABASE_URL: ":memory:",
   });
 
-  const app = buildApp({ db, config });
+  const app = buildApp({
+    db,
+    config,
+    ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}),
+  });
   await app.ready();
 
   return { db, app, password: TEST_PASSWORD };

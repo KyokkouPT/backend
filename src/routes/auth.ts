@@ -7,6 +7,9 @@ import {
   csrfResponse,
   loginRequest,
   loginResponse,
+  passwordResetCompleteBody,
+  passwordResetRequest,
+  passwordResetRequestResponse,
   signupRequest,
 } from "@kyokkou/contracts";
 import type { AppConfig } from "../config.js";
@@ -32,6 +35,11 @@ import { numberCount, toUserSummary } from "../lib/serialize.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeUsername, validateUsername } from "../lib/username.js";
 import { createCaptcha, verifyCaptcha } from "../lib/captcha.js";
+import {
+  PASSWORD_RESET_MESSAGE,
+  requestPasswordReset,
+  resetPasswordWithToken,
+} from "../lib/password-reset.js";
 
 const CAPTCHA_COOKIE = "kp_captcha";
 
@@ -148,6 +156,41 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
           user: toUserSummary(user, classRow),
           csrf_token: session.csrfToken,
         });
+      },
+    );
+
+    app.post(
+      `${API_PREFIX}/auth/password/request`,
+      { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+      async (request) => {
+        assertCsrf(request, null);
+        const body = parseOrThrow(passwordResetRequest, request.body ?? {});
+        const settings = await loadSettings(db);
+
+        await requestPasswordReset(db, config, settings.password_reset, {
+          identifier: body.identifier,
+          ip: request.ip,
+        });
+
+        return passwordResetRequestResponse.parse({
+          ok: true,
+          message: PASSWORD_RESET_MESSAGE,
+        });
+      },
+    );
+
+    app.post(
+      `${API_PREFIX}/auth/password/reset`,
+      { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+      async (request) => {
+        assertCsrf(request, null);
+        const body = parseOrThrow(passwordResetCompleteBody, request.body ?? {});
+        await resetPasswordWithToken(db, {
+          token: body.token,
+          password: body.password,
+          passwordConfirm: body.password_confirm,
+        });
+        return { ok: true };
       },
     );
 

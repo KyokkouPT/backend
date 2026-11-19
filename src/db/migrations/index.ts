@@ -27,6 +27,7 @@ import { migration025 } from "./025_staff_operations.js";
 import { migration026 } from "./026_leechwarn_recovery.js";
 import { migration027 } from "./027_class_reward_once.js";
 import { migration028 } from "./028_class_recovery_bands.js";
+import { migration029 } from "./029_password_resets.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -58,6 +59,7 @@ export const migrations: Migration[] = [
   migration026,
   migration027,
   migration028,
+  migration029,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

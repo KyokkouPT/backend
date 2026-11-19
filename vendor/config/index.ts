@@ -24,6 +24,13 @@ export const registrationSettings = z.object({
   invite_require_username: z.boolean().default(false),
 });
 
+export const passwordResetSettings = z.object({
+  enabled: z.boolean().default(true),
+  token_ttl_minutes: z.number().int().min(5).max(1440).default(60),
+  request_cooldown_minutes: z.number().int().min(0).max(1440).default(15),
+  max_requests_per_ip_per_hour: z.number().int().min(0).max(1000).default(10),
+});
+
 export const trackerSettings = z.object({
   announce_interval: z.number().int().min(60),
   min_interval: z.number().int().min(30),
@@ -108,6 +115,7 @@ export const seedPointsSettings = z.object({
 export const SETTING_KEYS = [
   "site",
   "registration",
+  "password_reset",
   "tracker",
   "economy",
   "review",
@@ -121,6 +129,7 @@ export type SettingKey = (typeof SETTING_KEYS)[number];
 export const settingsSchema = z.object({
   site: siteSettings,
   registration: registrationSettings,
+  password_reset: passwordResetSettings,
   tracker: trackerSettings,
   economy: economySettings,
   review: reviewSettings,
@@ -132,6 +141,7 @@ export const settingsSchema = z.object({
 
 export type SiteSettings = z.infer<typeof siteSettings>;
 export type RegistrationSettings = z.infer<typeof registrationSettings>;
+export type PasswordResetSettings = z.infer<typeof passwordResetSettings>;
 export type TrackerSettings = z.infer<typeof trackerSettings>;
 export type EconomySettings = z.infer<typeof economySettings>;
 export type ReviewSettings = z.infer<typeof reviewSettings>;
@@ -156,6 +166,12 @@ export const DEFAULT_SETTINGS: Settings = {
     closed_registration_mode: "auto",
     invite_require_email: false,
     invite_require_username: false,
+  },
+  password_reset: {
+    enabled: true,
+    token_ttl_minutes: 60,
+    request_cooldown_minutes: 15,
+    max_requests_per_ip_per_hour: 10,
   },
   tracker: {
     announce_interval: 1800,

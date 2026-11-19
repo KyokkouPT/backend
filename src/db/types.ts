@@ -573,6 +573,16 @@ export interface AssessmentProgressTable {
   updated_at: number;
 }
 
+export interface PasswordResetsTable {
+  id: Generated<number>;
+  user_id: number;
+  token_hash: string;
+  request_ip_hash: string | null;
+  expires_at: number;
+  used_at: number | null;
+  created_at: number;
+}
+
 export interface Database {
   instance_meta: InstanceMetaTable;
   schema_migrations: SchemaMigrationsTable;
@@ -620,4 +630,5 @@ export interface Database {
   username_reservations: UsernameReservationsTable;
   username_changes: UsernameChangesTable;
   user_credits: UserCreditsTable;
+  password_resets: PasswordResetsTable;
 }

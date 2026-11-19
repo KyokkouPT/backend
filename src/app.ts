@@ -35,6 +35,7 @@ import { setupRoutes } from "./routes/setup.js";
 export type AppDeps = {
   db: Db;
   config: AppConfig;
+  rateLimit?: { max: number; timeWindow: string } | false;
 };
 
 function problemBody(status: number, code: string, title: string, requestId: string) {
@@ -63,7 +64,12 @@ export function buildApp(deps: AppDeps, options: FastifyServerOptions = {}): Fas
 
   app.register(cookie);
   app.register(helmet, { contentSecurityPolicy: false });
-  app.register(rateLimit, { global: true, max: 600, timeWindow: "1 minute" });
+  if (deps.rateLimit !== false) {
+    app.register(rateLimit, {
+      global: true,
+      ...(deps.rateLimit ?? { max: 600, timeWindow: "1 minute" }),
+    });
+  }
   app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
   // onRequest：解析 kp_session → request.auth（未登录为 null）。
