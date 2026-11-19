@@ -337,6 +337,7 @@ export const passwordResetRequestResponse = z.object({
   ok: z.literal(true),
   message: z.string(),
 });
+export type PasswordResetRequestResponse = z.infer<typeof passwordResetRequestResponse>;
 
 export const loginRequest = z.object({
   username: z.string().min(1).max(190),
