@@ -1,0 +1,69 @@
+# 仅用于测试环境；主项目运行不需要 Docker。
+#
+# 两个独立 Mailpit SMTP 服务：
+# - smtp-primary: 端口 1025，HTTP API 8025；用于真实收件断言。
+# - smtp-reject: 强制认证，错误凭据必须发送失败。
+#
+# 全量测试在 backend-test 容器内运行：
+#   docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test backend-test
+name: kyokkoupt-test
+
+services:
+  smtp-primary:
+    image: axllent/mailpit:latest
+    container_name: kp-smtp-primary
+    ports:
+      - "31025:1025"
+      - "31080:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  smtp-reject:
+    image: axllent/mailpit:latest
+    container_name: kp-smtp-reject
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        printf 'editor:secret\n' > /tmp/auth.txt
+        exec /mailpit --smtp=0.0.0.0:1025 --smtp-auth-file=/tmp/auth.txt --smtp-auth-allow-insecure
+    ports:
+      - "31026:1025"
+      - "31081:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  backend-test:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    volumes:
+      - .:/app
+      - backend_node_modules:/app/node_modules
+      - pnpm_store:/root/.local/share/pnpm/store
+    environment:
+      NODE_ENV: test
+      KP_SMTP_DOCKER: "1"
+      KP_SMTP_PRIMARY_HOST: smtp-primary
+      KP_SMTP_PRIMARY_PORT: "1025"
+      KP_SMTP_PRIMARY_API: http://smtp-primary:8025
+      KP_SMTP_REJECT_HOST: smtp-reject
+      KP_SMTP_REJECT_PORT: "1025"
+      KP_SMTP_REJECT_API: http://smtp-reject:8025
+    depends_on:
+      smtp-primary:
+        condition: service_healthy
+      smtp-reject:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -lc
+      - corepack enable && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build
+
+volumes:
+  backend_node_modules:
+  pnpm_store:
