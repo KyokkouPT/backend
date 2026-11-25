@@ -284,3 +284,7 @@ pnpm 11 只从 `pnpm-workspace.yaml` 读取 build scripts 严格度设置。本�
 ## 路线
 
 Phase 1 → 目录与上传审核 → Tracker/H&R/经济 → 社区 → 2FA/设置/Staff/站点设置（当前）→ SMTP 与部署验证。验收标准见仓库外 `docs/16`–`docs/20`。
+
+## 许可证
+
+GPL-3.0-or-later（GNU General Public License 第 3 版或更新版本）。完整文本见 [LICENSE](LICENSE)。
