@@ -652,4 +652,6 @@ export interface Database {
   download_rule_state: { id: number; draft_markdown: string; draft_revision: number; lock_revision: number; current_version: number; enabled: number };
   download_rule_versions: { version: number; markdown: string; published_at: number; publisher_id: number };
   download_rule_acceptances: { user_id: number; version: number; accepted_at: number };
+  login_events: { id: Generated<number>; user_id: number | null; identifier_hash: string; ip: string; user_agent: string; outcome: string; created_at: number };
+  login_attempt_locks: { key: string; revision: number; touched_at: number };
 }

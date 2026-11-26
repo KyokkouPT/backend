@@ -155,6 +155,8 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
       {
         label: "系统",
         items: [
+          ...(options.staffPermissions.includes(PERMISSIONS.staffIpView)
+            ? [{ key: "staff-login-security", href: "/staff/login-security", label: "登录安全", icon: "shield" }] : []),
           ...(options.staffPermissions.includes(PERMISSIONS.staffSettings)
             ? [
                 { key: "staff-settings", href: "/staff/settings", label: "站点设置", icon: "settings" },

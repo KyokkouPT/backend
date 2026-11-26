@@ -14,6 +14,9 @@ import { assertRegistrationCapacity } from "../src/lib/registration-controls.js"
 import { randomBytes } from "node:crypto";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
 import { migration033 } from "../src/db/migrations/033_download_rules.js";
+import { migration034 } from "../src/db/migrations/034_login_security.js";
+import { guardedLogin, loginIdentifierHash } from "../src/lib/login-security.js";
+import { HttpProblem } from "../src/lib/problem.js";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -31,6 +34,7 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration031.up({ db, dialect: database.driver });
         await migration032.up({ db, dialect: database.driver });
         await migration033.up({ db, dialect: database.driver });
+        await migration034.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
         const settings = await db.selectFrom("site_settings").selectAll().orderBy("key").execute();
         await forceOwner(db, { username: "matrix-owner", password: "matrix-owner-pass", nodeEnv: "test" });
@@ -73,6 +77,15 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await expect(assertDownloadRulesAccepted(db, Number(user.id))).rejects.toMatchObject({ code: "download_rules_confirmation_required" });
         await Promise.all([acceptDownloadRules(db, Number(user.id), version), acceptDownloadRules(db, Number(user.id), version)]);
         await expect(assertDownloadRulesAccepted(db, Number(user.id))).resolves.toBeUndefined();
+        const loginConfig = { ...config, databaseDriver: database.driver, sessionSecret: `${config.sessionSecret}${randomBytes(8).toString("hex")}` };
+        const loginIp = `2001:db8:${randomBytes(2).toString("hex")}:${randomBytes(2).toString("hex")}::1`;
+        const attempts = await Promise.all(Array.from({ length: 6 }, () => guardedLogin(db, loginConfig,
+          { ...DEFAULT_SETTINGS.login_security, enabled: true, max_failures_per_ip: 2, max_failures_per_account: 2 },
+          { userId: Number(user.id), identifierHash: loginIdentifierHash(loginConfig.sessionSecret, user.username, Number(user.id)),
+            ip: loginIp, userAgent: "matrix-login-guard", hasTwofaCode: false },
+          async () => { throw new HttpProblem(401, "invalid_credentials", "invalid credentials"); })));
+        expect(attempts.filter((attempt) => !attempt.ok && attempt.error.status === 401)).toHaveLength(2);
+        expect(attempts.filter((attempt) => !attempt.ok && attempt.error.status === 429)).toHaveLength(4);
       } finally {
         setMailer(null);
         await db.destroy();

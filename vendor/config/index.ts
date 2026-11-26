@@ -40,6 +40,15 @@ export const passwordResetSettings = z.object({
   max_requests_per_ip_per_hour: z.number().int().min(0).max(1000).default(10),
 });
 
+export const loginSecuritySettings = z.object({
+  enabled: z.boolean(),
+  max_failures_per_ip: z.number().int().min(1).max(10000),
+  max_failures_per_account: z.number().int().min(1).max(10000),
+  window_minutes: z.number().int().min(1).max(1440),
+  retention_days: z.number().int().min(1).max(3650),
+});
+export const DEFAULT_LOGIN_SECURITY = { enabled: false, max_failures_per_ip: 20, max_failures_per_account: 10, window_minutes: 15, retention_days: 30 };
+
 export const trackerSettings = z.object({
   announce_interval: z.number().int().min(60),
   min_interval: z.number().int().min(30),
@@ -125,6 +134,7 @@ export const SETTING_KEYS = [
   "site",
   "registration",
   "password_reset",
+  "login_security",
   "tracker",
   "economy",
   "review",
@@ -139,6 +149,7 @@ export const settingsSchema = z.object({
   site: siteSettings,
   registration: registrationSettings,
   password_reset: passwordResetSettings,
+  login_security: loginSecuritySettings.default(DEFAULT_LOGIN_SECURITY),
   tracker: trackerSettings,
   economy: economySettings,
   review: reviewSettings,
@@ -151,6 +162,7 @@ export const settingsSchema = z.object({
 export type SiteSettings = z.infer<typeof siteSettings>;
 export type RegistrationSettings = z.infer<typeof registrationSettings>;
 export type PasswordResetSettings = z.infer<typeof passwordResetSettings>;
+export type LoginSecuritySettings = z.infer<typeof loginSecuritySettings>;
 export type TrackerSettings = z.infer<typeof trackerSettings>;
 export type EconomySettings = z.infer<typeof economySettings>;
 export type ReviewSettings = z.infer<typeof reviewSettings>;
@@ -161,6 +173,7 @@ export type ShopSettings = z.infer<typeof shopSettings>;
 export type Settings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
+  login_security: DEFAULT_LOGIN_SECURITY,
   site: {
     name: "KyokkouPT",
     tagline: "通用、可配置、可自部署的私有种子站引擎",

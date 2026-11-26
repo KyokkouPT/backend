@@ -163,6 +163,10 @@ MySQL/MariaDB/PostgreSQL 为测试专用容器，无宿主数据库端口；SQLi
 
 ## 认证与安全
 
+登录安全配置位于 `/staff/login-security`，默认关闭。启用后，`login_security` 控制同 IP/同账号失败上限、滚动时间窗和日志保留期；用户名与邮箱共用账号额度。失败与拦截事件跨进程存库，短事务锁定 IP/账号额度再决定是否创建会话。正确密码不能绕过已触发的窗口限制；被拦截的请求不延长窗口；缺少 2FA 码的首次提示不扣额度，错误 2FA 码计入失败。原有接口限流和图形验证码继续执行。
+
+API：`GET/PUT /api/v1/staff/login-security`、`GET /api/v1/staff/login-events`（limit/before/user_id/ip/outcome）、`GET /api/v1/staff/shared-ips`。历史查询需要 `staff.ip_view`，策略写入需要 `staff.settings` 与 CSRF。历史仅返回必要客户端/IP/结果，未匹配的标识使用带密钥哈希，不保存密码、验证码或完整提交体。重复 IP 只统计成功登录的不同账号，不自动处罚；后台维护按保留天数清理历史和锁记录。
+
 - 密码：`node:crypto` scrypt，存储 `scrypt$1$N$r$p$salt$hash`。
 - Session：`kp_session` HttpOnly、SameSite=Lax、生产 Secure；数据库存 token 的 SHA-256。
 - CSRF：`kp_csrf` 非 HttpOnly Cookie + `X-CSRF-Token` header；已登录时与 `sessions.csrf_hash` 绑定。

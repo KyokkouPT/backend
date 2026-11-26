@@ -12,6 +12,8 @@ import {
   updateActiveAssessments,
 } from "./lib/assessments.js";
 import { prunePeers } from "./tracker/peer-store.js";
+import { pruneLoginEvents } from "./lib/login-security.js";
+import { loadSettings } from "./lib/settings.js";
 
 const PEER_TTL_MS = 60 * 60 * 1000;
 const MAINTENANCE_INTERVAL_MS = 10 * 60 * 1000;
@@ -88,6 +90,8 @@ async function main(): Promise<void> {
   hnrTimer.unref();
 
   const peerTimer = setInterval(() => {
+    void loadSettings(db).then((settings) => pruneLoginEvents(db, settings.login_security.retention_days))
+      .catch((error: unknown) => app.log.error(error, "login event prune failed"));
     void prunePeers(db, PEER_TTL_MS)
       .then((removed) => {
         if (removed > 0) app.log.debug({ removed }, "pruned stale peers");

@@ -10,8 +10,8 @@
 - A2 已提交：backend 3bd85b6 / frontend 052083c；邮箱用途绑定、冷却、延迟换址、显式确认；ego-browser + Docker SMTP 成功。
 - B1 已提交：backend e10b2ae / frontend 0f068b4；注册总量、同 IP、域名名单、待确认期限。四库并发测试与浏览器域名拒绝流程通过。
 - C1 已提交：backend d8511e2 / frontend eee48e9；下载确认前后 RSS 403→200，网页确认、发布和手机截图已保存。
-- B2 账号生命周期、登录日志/风控；C2 字段浏览体验；D–H 各模块以及 I 总体验收尚未完成。不得将本记录或当前提交称为完整计划交付。
-- 当前 Docker 后端：33 文件 / 207 测试通过，typecheck/build 通过；前端 Docker typecheck/build 通过。
+- B2a 登录安全已实现：默认关闭的账号/IP 滚动限流、TOTP 失败计数、权限化历史/重复 IP 检查和保留期清理；账号生命周期仍待实现。C2、D–H 与 I 总体验收尚未完成。
+- 当前 Docker 后端：34 文件 / 215 测试通过，typecheck/build 通过；前端 Docker typecheck/build 通过。
 - 测试基础设施提交：backend 999f8f7 / frontend 6fcf3df。原生隔离验收：API 31101、前端 31102；原站 31001/31002 未迁移。
 
 ## 对标逐项清单
@@ -32,10 +32,10 @@
 | 申诉 | 待核对 | 检查当前代码与回归测试后归类 |
 | 两步验证 | 待核对 | 检查当前代码与回归测试后归类 |
 | Passkey 登录 | 需新增 | 当前 src 路由/数据模型未实现对应模块；权限占位不视为实现 |
-| 登录日志 | 需新增 | 当前 src 路由/数据模型未实现对应模块；权限占位不视为实现 |
-| 失败登录统计 | 需新增 | 当前 src 路由/数据模型未实现对应模块；权限占位不视为实现 |
-| 重复 IP 检查 | 需新增 | 当前 src 路由/数据模型未实现对应模块；权限占位不视为实现 |
-| IP 历史 | 需新增 | 当前 src 路由/数据模型未实现对应模块；权限占位不视为实现 |
+| 登录日志 | 已完成 | B2a：src/lib/login-security.ts、src/routes/login-security.ts；8 项专项测试及四库并发验证 |
+| 失败登录统计 | 已完成 | B2a：src/lib/login-security.ts、src/routes/login-security.ts；8 项专项测试及四库并发验证 |
+| 重复 IP 检查 | 已完成 | B2a：src/lib/login-security.ts、src/routes/login-security.ts；8 项专项测试及四库并发验证 |
+| IP 历史 | 已完成 | B2a：src/lib/login-security.ts、src/routes/login-security.ts；8 项专项测试及四库并发验证 |
 | 账号状态通知 | 待核对 | 检查当前代码与回归测试后归类 |
 | 种子列表管理 | 待核对 | 检查当前代码与回归测试后归类 |
 | 种子审核 | 待核对 | 检查当前代码与回归测试后归类 |
@@ -155,7 +155,7 @@
 | 邀请系统 | 待核对 | 检查当前代码与回归测试后归类 |
 | 临时邀请 | 待核对 | 检查当前代码与回归测试后归类 |
 | 最大 IP 数 | 已完成 | 注册 IP 账号上限；src/lib/registration-controls.ts + SQLite/三库并发测试 |
-| 最大登录尝试 | 待核对 | 检查当前代码与回归测试后归类 |
+| 最大登录尝试 | 已完成 | B2a：src/lib/login-security.ts、src/routes/login-security.ts；8 项专项测试及四库并发验证 |
 | 挑战响应认证 | 待核对 | 检查当前代码与回归测试后归类 |
 | 图片验证码 | 待核对 | 检查当前代码与回归测试后归类 |
 | 安全 SSL | 待核对 | 检查当前代码与回归测试后归类 |
@@ -179,3 +179,10 @@
 - 截图位于项目根目录，不在任一业务 Git 仓库内。截图均经实际读取检查；原站未启用新规则。
 - Docker 全量命令：`docker compose -f backend/docker-compose.test.yml --profile matrix run --rm backend-db-test`；前端：`docker compose -f frontend/docker-compose.test.yml run --rm frontend-test`。
 - 根目录 docs/16 已解除评论/私信非目标，docs/30 记录确认范围。根目录不是 Git 仓库，不为提交根文档而创建第三个仓库。
+
+## B2a 登录安全验收（2026-11-26）
+
+- Docker 后端 typecheck/test/build 通过：215 测试；SQLite/MySQL/MariaDB/PostgreSQL 迁移及六请求并发额度检查通过。前端 Docker typecheck/build 通过。
+- ego-browser 在隔离站 31103/31104 验收策略保存、无效 IP 报错、空历史及 390px 布局；临时开关已恢复关闭。未自动处理验证码，真实登录分支由 API 集成测试覆盖。
+- 截图：_screenshots/b2-login-policy-saved.png、b2-login-filter-error.png、b2-login-security-mobile.png，均已查看。
+- 原站 31001/31002 未启用新策略。新版验收后端仅为隔离 QA 数据库增量迁移到 34。

@@ -36,6 +36,7 @@ import { HttpProblem, badRequest, conflict } from "../lib/problem.js";
 import { verifyTotp } from "../lib/totp.js";
 import { createNotification, unreadNotificationCount } from "../lib/notifications.js";
 import { loadSettings } from "../lib/settings.js";
+import { guardedLogin, loginIdentifierHash } from "../lib/login-security.js";
 import { assertEmailDomainAllowed, assertRegistrationCapacity, registrationIpHash } from "../lib/registration-controls.js";
 import { numberCount, toUserSummary } from "../lib/serialize.js";
 import { parseOrThrow } from "../lib/validate.js";
@@ -132,51 +133,43 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
           ? await verifyPassword(user.password_hash, body.password)
           : (await runDummyKdf(body.password), false);
 
-        if (!user || !valid) {
-          throw new HttpProblem(401, "invalid_credentials", "用户名或密码不正确");
-        }
-        if (user.status === "banned") {
-          throw new HttpProblem(403, "account_banned", "账号已被封禁，请通过申诉入口提交申诉");
-        }
-        if (user.status === "pending_email") {
-          throw new HttpProblem(403, "email_unverified", "邮箱尚未验证，请先点击验证邮件中的链接");
-        }
-        if (user.status === "pending") {
-          throw new HttpProblem(403, "pending_review", "账号正在等待管理员审核");
-        }
-        if (user.status !== "active" && user.status !== "suspended") {
-          throw new HttpProblem(403, "account_unavailable", "账号当前不可登录");
-        }
-
-        // 已启用 2FA：必须提供 TOTP。
-        if (Number(user.twofa_enabled ?? 0) === 1) {
-          const totp = body.totp_code?.replace(/\s+/g, "") ?? "";
-          const verified =
-            totp.length > 0 && Boolean(user.twofa_secret) && verifyTotp(user.twofa_secret ?? "", totp);
-          if (!verified) throw new HttpProblem(401, "twofa_required", "需要两步验证码");
-        }
-
-        const session = await createSession(db, Number(user.id), {
-          ip: request.ip,
-          userAgent: request.headers["user-agent"],
+        const settings = await loadSettings(db);
+        const attempt = await guardedLogin(db, config, settings.login_security, {
+          userId: user ? Number(user.id) : null,
+          identifierHash: loginIdentifierHash(config.sessionSecret, identifierLower, user ? Number(user.id) : null),
+          ip: request.ip, userAgent: request.headers["user-agent"] ?? "", hasTwofaCode: Boolean(body.totp_code?.trim()),
+        }, async (trx) => {
+          const current = user ? await trx.selectFrom("users").selectAll().where("id", "=", user.id).executeTakeFirst() : null;
+          if (!current || !valid || current.password_hash !== user?.password_hash ||
+              (current.username !== identifierLower && current.email !== identifierLower)) {
+            throw new HttpProblem(401, "invalid_credentials", "用户名或密码不正确");
+          }
+          if (current.status === "banned") throw new HttpProblem(403, "account_banned", "账号已被封禁，请通过申诉入口提交申诉");
+          if (current.status === "pending_email") throw new HttpProblem(403, "email_unverified", "邮箱尚未验证，请先点击验证邮件中的链接");
+          if (current.status === "pending") throw new HttpProblem(403, "pending_review", "账号正在等待管理员审核");
+          if (current.status !== "active" && current.status !== "suspended") throw new HttpProblem(403, "account_unavailable", "账号当前不可登录");
+          if (Number(current.twofa_enabled ?? 0) === 1) {
+            const totp = body.totp_code?.replace(/\s+/g, "") ?? "";
+            if (!totp || !current.twofa_secret || !verifyTotp(current.twofa_secret, totp)) {
+              throw new HttpProblem(401, "twofa_required", "需要两步验证码");
+            }
+          }
+          const session = await createSession(trx, Number(current.id), { ip: request.ip, userAgent: request.headers["user-agent"] });
+          await trx.updateTable("users").set({ last_seen_at: Date.now() }).where("id", "=", current.id).execute();
+          return { session, loggedInUser: current };
         });
-
-        await db
-          .updateTable("users")
-          .set({ last_seen_at: Date.now() })
-          .where("id", "=", user.id)
-          .execute();
-
+        if (!attempt.ok) throw attempt.error;
+        const { session, loggedInUser } = attempt.value;
         reply.setCookie(SESSION_COOKIE, session.token, { ...cookieBase, httpOnly: true });
         reply.setCookie(CSRF_COOKIE, session.csrfToken, { ...cookieBase, httpOnly: false });
 
         const classRow =
-          user.class_id === null
+          loggedInUser.class_id === null
             ? await loadClassBySlug(db, "user")
-            : await loadClassById(db, Number(user.class_id));
+            : await loadClassById(db, Number(loggedInUser.class_id));
 
         return loginResponse.parse({
-          user: toUserSummary(user, classRow),
+          user: toUserSummary(loggedInUser, classRow),
           csrf_token: session.csrfToken,
         });
       },
