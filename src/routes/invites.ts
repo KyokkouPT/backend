@@ -9,8 +9,6 @@ import { loadSettings } from "../lib/settings.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { validateUsername } from "../lib/username.js";
 
-const INVITE_TTL_MS = 30 * 86_400_000;
-
 function newInviteCode(): string {
   return randomBytes(16).toString("hex").toUpperCase();
 }
@@ -95,6 +93,7 @@ export function inviteRoutes(deps: { db: Db }): FastifyPluginAsync {
       }
 
       const now = Date.now();
+      const inviteExpiresAt = now + settings.registration.invite_ttl_hours * 3_600_000;
       let code: string | null = null;
       for (let attempt = 0; attempt < 8 && code === null; attempt += 1) {
         const candidate = newInviteCode();
@@ -117,7 +116,7 @@ export function inviteRoutes(deps: { db: Db }): FastifyPluginAsync {
                 invited_user_id: null,
                 status: "unused",
                 note: null,
-                expires_at: now + INVITE_TTL_MS,
+                expires_at: inviteExpiresAt,
                 created_at: now,
                 used_at: null,
                 email,
@@ -139,7 +138,7 @@ export function inviteRoutes(deps: { db: Db }): FastifyPluginAsync {
           code,
           status: "unused",
           created_at: now,
-          expires_at: now + INVITE_TTL_MS,
+          expires_at: inviteExpiresAt,
           used_at: null,
           invited_user: null,
           email,
