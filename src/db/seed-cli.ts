@@ -4,6 +4,7 @@ import { ConfigError, loadConfig } from "../config.js";
 import { createDb } from "./db.js";
 import { runMigrations } from "./migrate.js";
 import { seedDatabase } from "./seed.js";
+import { forceOwner as recoverOwner } from "./force-owner.js";
 
 export function resolveSeedPassword(configured: string | null): {
   password: string;
@@ -57,6 +58,16 @@ async function main(): Promise<void> {
   try {
     await runMigrations(db, config.databaseDriver);
 
+    if (forceOwner !== null) {
+      const { password, generated } = resolveSeedPassword(config.seedPassword);
+      const result = await recoverOwner(db, { username: forceOwner, password, nodeEnv: config.nodeEnv });
+      console.log("owner recovery complete:", result);
+      console.log(`已恢复管理员 ${forceOwner}，并撤销其全部会话；站点设置和演示数据未更改。`);
+      if (generated) console.log(`随机密码（只显示一次）：${password}`);
+      else console.log("密码来自 SEED_PASSWORD");
+      return;
+    }
+
     // 已由 setup 安装过的实例不允许再 seed，避免覆盖/混入演示管理员；
     // 但开发环境显式 --force-owner 时允许强制重置该管理员密码。
     const installed = await db
@@ -83,16 +94,9 @@ async function main(): Promise<void> {
     const { password, generated } = resolveSeedPassword(config.seedPassword);
     const summary = await seedDatabase(db, {
       password,
-      ...(forceOwner !== null ? { forceOwner: { username: forceOwner } } : {}),
     });
     console.log("seed complete:", summary);
     console.log("开发账号：lightbringer / root（admin）、axue（user）");
-    if (forceOwner !== null) {
-      console.log(
-        `已强制重置最高权限管理员 ${forceOwner}（role=admin, class=owner），并撤销其全部会话。`,
-      );
-      console.log(`该账号密码：${password}`);
-    }
     if (summary.users === 0 && forceOwner === null) {
       console.log("没有新建 seed 账号；已存在账号的密码不会被 seed 覆盖。");
     } else if (generated) {

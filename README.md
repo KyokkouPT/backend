@@ -42,12 +42,15 @@ backend/
 pnpm install
 cp .env.development.example .env   # Windows: Copy-Item .env.development.example .env
 pnpm migrate                # 建表（server 启动时也会自动跑一次）
-pnpm seed                   # 开发数据（可重复执行）
+pnpm seed                   # 仅用于尚未安装的开发数据库；已安装实例拒绝执行
 pnpm dev                    # http://127.0.0.1:31001
 curl http://127.0.0.1:31001/api/v1/health
 ```
 
 seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，并在 seed 输出中只显示一次；设置时使用该值）。注意：seed 不会覆盖已存在账号的密码，已有账号时随机密码不会生效。
+
+正式安装通过 `/setup` 创建管理员，使用向导中填写的账号和密码，不使用 seed 密码。生产环境禁止 seed。
+开发环境恢复管理员使用 `pnpm seed --force-owner <username>`：只创建或恢复指定 owner 账号、补齐偏好并撤销其会话，不生成演示用户、不覆盖站点设置或分区。必须已存在有效 owner 等级；不会静默回退到低等级。密码来自 `SEED_PASSWORD`，未设置时生成并只输出一次随机密码；现有 2FA 不会被清除。
 
 | 用户名 | 角色 | 说明 |
 | --- | --- | --- |
