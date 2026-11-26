@@ -5,6 +5,7 @@ export interface OutgoingMail {
   to: string;
   subject: string;
   text: string;
+  messageId?: string;
 }
 
 export interface Mailer {
@@ -75,6 +76,7 @@ export function createMailer(config: SmtpConfig, logger: MailerLogger): Mailer {
           to: mail.to,
           subject: mail.subject,
           text: mail.text,
+          ...(mail.messageId ? { messageId: mail.messageId } : {}),
         });
         return true;
       } catch (error) {

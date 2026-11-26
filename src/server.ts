@@ -146,7 +146,7 @@ async function main(): Promise<void> {
   assessmentAutoAssignTimer.unref();
 
   // 魔力值与等级重算调度：两条 cron 独立，共用一个调度器进程。
-  initSchedulers(db, app.log, config.instanceId);
+  initSchedulers(db, app.log, config.instanceId, config.baseUrl);
 }
 
 void main();

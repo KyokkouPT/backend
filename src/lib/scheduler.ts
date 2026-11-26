@@ -6,6 +6,7 @@ import { runClassRecalc } from "./class-recalc.js";
 import { runBonusSettlement, runSeedPointsSettlement } from "./bonus.js";
 import { expireUserWarnings } from "./user-warnings.js";
 import { runAccountInactivity } from "./account-inactivity.js";
+import { deliverLifecycleMail } from "./lifecycle-mail.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -60,6 +61,7 @@ type SchedulerState = {
   tickRunning: boolean;
   generation: number;
   instanceId: string;
+  baseUrl?: string;
 };
 
 const state: SchedulerState = {
@@ -148,6 +150,7 @@ async function runJob(job: JobState): Promise<void> {
     if (job.key === "inactivity") {
       const result = await runAccountInactivity(db);
       if (result.notified || result.suspended) logger?.info(result, "account inactivity processed");
+      await deliverLifecycleMail(db, { baseUrl: state.baseUrl });
     } else if (job.key === "warnings") {
       const expired = await expireUserWarnings(db);
       if (expired > 0) logger?.info({ expired }, "user warnings expired");
@@ -281,9 +284,10 @@ export async function reloadSchedulers(db: Db | null = state.db): Promise<{ bonu
   return { bonus, class: classJob };
 }
 
-export function initSchedulers(db: Db, logger: Logger, instanceId?: string): void {
+export function initSchedulers(db: Db, logger: Logger, instanceId?: string, baseUrl?: string): void {
   state.db = db;
   state.logger = logger;
+  state.baseUrl = baseUrl;
   if (instanceId) state.instanceId = instanceId;
   void reloadSchedulers(db);
 }

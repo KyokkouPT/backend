@@ -600,6 +600,10 @@ export interface PasswordResetsTable {
 }
 
 export interface Database {
+  lifecycle_mail_settings: { id: number; enabled: number; revision: number };
+  lifecycle_mail: { key: string; user_id: number; kind: string; signature: string; subject: string; body: string;
+    status: string; attempts: number; next_attempt_at: number; locked_until: number; claim: string | null;
+    sent_at: number | null; last_error: string | null; created_at: number };
   inactivity_policy: { id: number; revision: number; enabled: number; policy_json: string; cursor: number };
   inactivity_notices: { user_id: number; signature: string; notified_at: number; disable_at: number; disabled_at: number | null };
   user_warnings: { id: Generated<number>; user_id: number; actor_id: number | null; reason: string; expires_at: number | null; expired_at: number | null; revoked_at: number | null; created_at: number };

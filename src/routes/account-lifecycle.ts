@@ -10,6 +10,8 @@ import { loadSettings } from "../lib/settings.js";
 import { inactivityPolicy, inactivityPreviewResponse } from "@kyokkou/contracts";
 import { z } from "zod";
 import { getInactivityPolicy, saveInactivityPolicy, previewInactivity } from "../lib/account-inactivity.js";
+import { lifecycleMailSettingsBody } from "@kyokkou/contracts";
+import { lifecycleMailStatus, saveLifecycleMailSettings } from "../lib/lifecycle-mail.js";
 
 export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
@@ -32,6 +34,17 @@ export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConf
       const auth = requireAuth(request);
       if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
       return getInactivityPolicy(db);
+    });
+    app.get(`${API_PREFIX}/staff/account-lifecycle/email`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return lifecycleMailStatus(db);
+    });
+    app.put(`${API_PREFIX}/staff/account-lifecycle/email`, async (request) => {
+      const auth = requireAuth(request);
+      assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return saveLifecycleMailSettings(db, parseOrThrow(lifecycleMailSettingsBody, request.body ?? {}), Number(auth.user.id), request.ip);
     });
     app.put(`${API_PREFIX}/staff/account-inactivity`, async (request) => {
       const auth = requireAuth(request); assertCsrf(request, auth.session);

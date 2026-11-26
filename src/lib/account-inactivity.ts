@@ -4,6 +4,7 @@ import { inactivityPolicy, type InactivityPolicy, type InactivityPreviewResponse
 import type { Db } from "../db/db.js";
 import { previewAccountLifecycle } from "./account-lifecycle.js";
 import { HttpProblem } from "./problem.js";
+import { enqueueLifecycleMail, cancelLifecycleMail } from "./lifecycle-mail.js";
 
 const DAY = 86_400_000;
 type Candidate = AccountLifecyclePreviewResponse["items"][number];
@@ -29,6 +30,7 @@ export async function saveInactivityPolicy(db: Db, input: InactivityPolicy, acto
     await trx.updateTable("inactivity_policy").set({ enabled: Number(saved.enabled), revision: saved.revision, policy_json: JSON.stringify(saved.policy), cursor: 0 }).where("id", "=", 1).execute();
     // Every genuine policy change starts a fresh, complete notification period.
     await trx.deleteFrom("inactivity_notices").where("disabled_at", "is", null).execute();
+    await trx.updateTable("lifecycle_mail").set({ status: "cancelled" }).where("kind", "=", "inactivity").where("status", "=", "pending").execute();
     await trx.insertInto("audit_logs").values({ actor_id: actorId, action: "account.inactivity_policy", target_type: "settings", target_id: "inactivity",
       detail_json: JSON.stringify(saved), ip, created_at: Date.now() }).execute();
     return saved;
@@ -85,6 +87,7 @@ export async function runAccountInactivity(db: Db, options: { now?: number; limi
         const deleted = await trx.deleteFrom("inactivity_notices").where("user_id", "=", userId).where("disabled_at", "is", null).executeTakeFirst();
         result.cancelled += Number(deleted.numDeletedRows);
         if (Number(deleted.numDeletedRows) > 0) await audit(trx, userId, "cancelled", { reason: item.reason, revision: settings.revision }, now);
+        if (Number(deleted.numDeletedRows) > 0) await cancelLifecycleMail(trx, userId, "inactivity");
       } else if (decision.next_action === "notify") {
         const deadline = Math.max(now + settings.policy.notice_days * DAY, item.last_activity_at + item.threshold_days * DAY);
         await trx.deleteFrom("inactivity_notices").where("user_id", "=", userId).execute();
@@ -92,6 +95,8 @@ export async function runAccountInactivity(db: Db, options: { now?: number; limi
         await trx.insertInto("notifications").values({ user_id: userId, kind: "account", title: "账号不活跃提醒",
           body: `账号因长期未活跃，最早将于 ${new Date(deadline).toISOString()} 停用。请在此之前登录访问站点或进行有效的 Tracker 上报；恢复活跃将取消本次待停用。`, link_url: "/me", read_at: null, created_at: now }).execute();
         await audit(trx, userId, "notified", { reason: item.reason, disable_at: deadline, revision: settings.revision }, now);
+        await enqueueLifecycleMail(trx, { userId, kind: "inactivity", signature: signature(settings, item), subject: "账号不活跃提醒",
+          body: `账号因长期未活跃，最早将于 ${new Date(deadline).toISOString()} 停用。请登录访问站点或进行有效的 Tracker 上报以恢复活跃。如需帮助请联系站务。`, now });
         result.notified++;
       } else if (decision.next_action === "suspend") {
         await trx.updateTable("users").set({ status: "suspended", suspended_until: null }).where("id", "=", userId).execute();
@@ -112,6 +117,7 @@ export async function runAccountInactivity(db: Db, options: { now?: number; limi
 export async function resetAccountInactivity(db: Db, userId: number, now: number) {
   await db.updateTable("users").set({ last_seen_at: now, suspended_until: null }).where("id", "=", userId).execute();
   await db.deleteFrom("inactivity_notices").where("user_id", "=", userId).execute();
+  await cancelLifecycleMail(db, userId);
 }
 
 async function audit(db: Db, userId: number, action: string, details: object, now: number) {

@@ -13,6 +13,7 @@ import { migration032 } from "../src/db/migrations/032_registration_controls.js"
 import { assertRegistrationCapacity } from "../src/lib/registration-controls.js";
 import { randomBytes } from "node:crypto";
 import { migration037 } from "../src/db/migrations/037_account_inactivity.js";
+import { migration038 } from "../src/db/migrations/038_lifecycle_mail.js";
 import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
 import { migration033 } from "../src/db/migrations/033_download_rules.js";
@@ -43,6 +44,8 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration033.up({ db, dialect: database.driver });
         await migration034.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
+        await migration038.up({ db, dialect: database.driver });
+        await migration038.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
         await migration036.up({ db, dialect: database.driver });
