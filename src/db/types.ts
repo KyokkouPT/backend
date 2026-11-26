@@ -600,6 +600,7 @@ export interface PasswordResetsTable {
 }
 
 export interface Database {
+  user_warnings: { id: Generated<number>; user_id: number; actor_id: number | null; reason: string; expires_at: number | null; expired_at: number | null; revoked_at: number | null; created_at: number };
   account_lifecycle: { user_id: number; parked_at: number | null; updated_at: number };
   instance_meta: InstanceMetaTable;
   schema_migrations: SchemaMigrationsTable;

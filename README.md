@@ -322,3 +322,15 @@ GPL-3.0-or-later（GNU General Public License 第 3 版或更新版本）。完�
 POST /api/v1/staff/account-lifecycle/preview 需要 staff.settings 与 CSRF。后台 /staff/account-lifecycle 可试算无实际流量、普通不活跃、已停放三个档位，支持 0 关闭档位、通知提前期和等级豁免；管理角色/有效站务权限始终豁免，缺失等级保护性跳过。按账号 ID 游标分页，返回当前页，不把页内数量当全站总数。试算不保存策略、不发通知、不改变账号状态；自动执行和匿名化仍待后续纵切。
 
 活跃依据为最后登录、有效会话 API 请求及有效 Tracker announce，更新持久化 last_seen_at；网页/API 与 Tracker 写入按五分钟节流，并通过条件更新防止并发旧时间倒退。试算按精确毫秒阈值判断，不依赖页面四舍五入后的天数。
+
+### 逐条警告与到期
+
+Staff 用户编辑页提供警告原因、有效天数（0 为永久）、历史记录与仅结算已到期警告。发出需要 `staff.users` + `staff.user_warn`，不能警告自己；写接口继续校验 CSRF，记录响应为 `private, no-store`。新记录写入计数、审计和站内通知同一事务；旧的 `/staff/users/:id/warn` 快捷入口仍兼容，默认永久。
+
+- `GET /api/v1/staff/users/:id/warnings`：按 ID 游标分页；累计次数包含旧警告和考核处罚，不声称每一项都有历史明细。
+- `POST /api/v1/staff/users/:id/warnings`：`reason`、`duration_days`（0–3650）。
+- `POST /api/v1/staff/users/:id/warnings/settle`：仅解除已经到期的记录，不能提前解除。
+- 数据库租约调度器每五分钟运行一次到期任务，每轮最多 200 条。每条在事务内锁账号、原子消费、扣除一次并通知；重复执行不重复扣减。大量积压可能跨多个周期处理。
+- 原有警告不追溯设置期限；自动解除只针对管理员明确设置期限的新记录。直接编辑累计次数会取消已有逐条警告的自动到期，采用新总数作为永久基数；考核警告继续永久累计，并改用原子增量以免与到期并发丢失。
+
+账号不活跃提醒、自动停用与匿名化销毁仍在后续纵切，不由此任务执行。

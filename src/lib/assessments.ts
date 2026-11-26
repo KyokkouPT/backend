@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { sql } from "kysely";
 import type { Kysely, Selectable, Transaction } from "kysely";
 import type {
   AssessmentAssignmentItem,
@@ -517,7 +518,7 @@ async function applyPenalty(
     await trx.updateTable("users").set({ invite_balance: Number(user.invite_balance) - actual }).where("id", "=", userId).execute();
   }
   if (penalty.warn > 0) {
-    await trx.updateTable("users").set({ warnings: Number(user.warnings ?? 0) + penalty.warn }).where("id", "=", userId).execute();
+    await trx.updateTable("users").set({ warnings: sql`warnings + ${penalty.warn}` }).where("id", "=", userId).execute();
   }
   if (penalty.class_slug) {
     const target = await loadClassBySlug(trx, penalty.class_slug);

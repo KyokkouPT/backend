@@ -20,6 +20,8 @@ import { HttpProblem } from "../src/lib/problem.js";
 import { migration035 } from "../src/db/migrations/035_account_parking.js";
 import { setAccountParking, previewAccountLifecycle } from "../src/lib/account-lifecycle.js";
 import { touchAccountActivity } from "../src/lib/account-activity.js";
+import { migration036 } from "../src/db/migrations/036_user_warnings.js";
+import { cancelWarningExpiries, expireUserWarnings, issueUserWarning } from "../src/lib/user-warnings.js";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -39,6 +41,7 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration033.up({ db, dialect: database.driver });
         await migration034.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
+        await migration036.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
         const settings = await db.selectFrom("site_settings").selectAll().orderBy("key").execute();
         await forceOwner(db, { username: "matrix-owner", password: "matrix-owner-pass", nodeEnv: "test" });
@@ -104,6 +107,16 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         expect(Number((await db.selectFrom("users").select("last_seen_at").where("id", "=", user.id).executeTakeFirstOrThrow()).last_seen_at)).toBe(activityTime);
         const preview = await previewAccountLifecycle(db, { no_transfer_days: 30, inactive_days: 180, parked_days: 365, notice_days: 7, exempt_rank: 100 });
         expect(preview.items.find((item) => item.user_id === Number(user.id))).toMatchObject({ action: "none", reason: "staff_exempt" });
+        const recipient = await db.selectFrom("users").select("id").where("username", "=", "axue").executeTakeFirstOrThrow();
+        await db.transaction().execute(async (trx) => {
+          await trx.updateTable("users").set({ warnings: 2 }).where("id", "=", recipient.id).execute();
+          await cancelWarningExpiries(trx, Number(recipient.id));
+        });
+        const warningTime = Date.now();
+        await Promise.all(Array.from({ length: 3 }, () => issueUserWarning(db, { userId: Number(recipient.id), actorId: Number(user.id), reason: "matrix temporary warning", durationDays: 1, now: warningTime })));
+        const expired = await Promise.all([expireUserWarnings(db, { userId: Number(recipient.id), now: warningTime + 86_400_000 }), expireUserWarnings(db, { userId: Number(recipient.id), now: warningTime + 86_400_000 })]);
+        expect(expired.reduce((sum, count) => sum + count, 0)).toBe(3);
+        expect(Number((await db.selectFrom("users").select("warnings").where("id", "=", recipient.id).executeTakeFirstOrThrow()).warnings)).toBe(2);
       } finally {
         setMailer(null);
         await db.destroy();

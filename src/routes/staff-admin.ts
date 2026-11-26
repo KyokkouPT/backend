@@ -16,6 +16,7 @@ import {
   staffSummaryResponse,
   staffUpdateUserBody,
   staffUsersResponse,
+  issueWarningBody,
   type AppealItem,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
@@ -30,6 +31,7 @@ import { HttpProblem, badRequest, conflict, notFound } from "../lib/problem.js";
 import { hueFor, numberCount, ratioFor } from "../lib/serialize.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeUsername, validateUsername } from "../lib/username.js";
+import { cancelWarningExpiries, issueUserWarning } from "../lib/user-warnings.js";
 
 const USER_EDIT_FIELD_PERMISSIONS: Record<string, string> = {
   username: PERMISSIONS.staffUserEditUsername,
@@ -356,6 +358,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
       const now = Date.now();
       await db.transaction().execute(async (trx) => {
         await trx.updateTable("users").set(patch).where("id", "=", id).execute();
+        if (body.warnings !== undefined) await cancelWarningExpiries(trx, id, now);
         if (bonusDelta !== null && bonusDelta !== 0 && body.bonus !== undefined) {
           await trx
             .insertInto("bonus_ledger")
@@ -475,6 +478,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
         await trx.deleteFrom("sessions").where("user_id", "=", id).execute();
         await trx.deleteFrom("user_preferences").where("user_id", "=", id).execute();
         await trx.deleteFrom("account_lifecycle").where("user_id", "=", id).execute();
+        await trx.deleteFrom("user_warnings").where("user_id", "=", id).execute();
         await trx.deleteFrom("twofa_recovery_codes").where("user_id", "=", id).execute();
         await trx.deleteFrom("notifications").where("user_id", "=", id).execute();
         await trx.deleteFrom("users").where("id", "=", id).execute();
@@ -517,6 +521,11 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
       if (action !== "warn" && !auth.permissions.includes(PERMISSIONS.staffUserEditStatus)) {
         throw new HttpProblem(403, "forbidden", "没有账号状态权限");
       }
+      if (action === "warn") {
+        const body = parseOrThrow(issueWarningBody, request.body ?? {});
+        const result = await issueUserWarning(db, { userId: id, actorId: Number(auth.user.id), reason: body.reason, durationDays: body.duration_days, ip: request.ip });
+        return staffActionResponse.parse({ ok: true, status: result.status, message: "已发送警告" });
+      }
 
       const now = Date.now();
       const nextStatus =
@@ -526,7 +535,6 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
         .updateTable("users")
         .set({
           status: nextStatus,
-          ...(action === "warn" ? { warnings: Number(target.warnings ?? 0) + 1 } : {}),
         })
         .where("id", "=", id)
         .execute();

@@ -34,6 +34,7 @@ import { setupRoutes } from "./routes/setup.js";
 import { downloadRulesRoutes } from "./routes/download-rules.js";
 import { loginSecurityRoutes } from "./routes/login-security.js";
 import { accountLifecycleRoutes } from "./routes/account-lifecycle.js";
+import { userWarningRoutes } from "./routes/user-warnings.js";
 
 export type AppDeps = {
   db: Db;
@@ -138,6 +139,7 @@ export function buildApp(deps: AppDeps, options: FastifyServerOptions = {}): Fas
   app.register(downloadRulesRoutes(deps));
   app.register(loginSecurityRoutes(deps));
   app.register(accountLifecycleRoutes(deps));
+  app.register(userWarningRoutes(deps));
 
   return app;
 }

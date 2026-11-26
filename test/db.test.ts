@@ -63,6 +63,7 @@ describe("migrations", () => {
         { version: 33, name: "download_rules" },
         { version: 34, name: "login_security" },
         { version: 35, name: "account_parking" },
+        { version: 36, name: "user_warnings" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();
