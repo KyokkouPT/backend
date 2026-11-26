@@ -655,6 +655,7 @@ export async function restoreSuspendedUsers(db: Db): Promise<number> {
     .where("status", "=", "suspended")
     .where("suspended_until", "is not", null)
     .where("suspended_until", "<=", Date.now())
+    .where((eb) => eb.not(eb.exists(eb.selectFrom("inactivity_notices").select("user_id").whereRef("inactivity_notices.user_id", "=", "users.id").where("disabled_at", "is not", null))))
     .executeTakeFirst();
   return Number(result.numUpdatedRows ?? 0);
 }

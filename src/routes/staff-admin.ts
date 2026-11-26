@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { sql } from "kysely";
+import { resetAccountInactivity } from "../lib/account-inactivity.js";
 import { randomBytes } from "node:crypto";
 import {
   API_PREFIX,
@@ -358,6 +359,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
       const now = Date.now();
       await db.transaction().execute(async (trx) => {
         await trx.updateTable("users").set(patch).where("id", "=", id).execute();
+        if (body.status === "active" && target.status !== "active") await resetAccountInactivity(trx, id, now);
         if (body.warnings !== undefined) await cancelWarningExpiries(trx, id, now);
         if (bonusDelta !== null && bonusDelta !== 0 && body.bonus !== undefined) {
           await trx
@@ -478,6 +480,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
         await trx.deleteFrom("sessions").where("user_id", "=", id).execute();
         await trx.deleteFrom("user_preferences").where("user_id", "=", id).execute();
         await trx.deleteFrom("account_lifecycle").where("user_id", "=", id).execute();
+        await trx.deleteFrom("inactivity_notices").where("user_id", "=", id).execute();
         await trx.deleteFrom("user_warnings").where("user_id", "=", id).execute();
         await trx.deleteFrom("twofa_recovery_codes").where("user_id", "=", id).execute();
         await trx.deleteFrom("notifications").where("user_id", "=", id).execute();
@@ -531,13 +534,10 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
       const nextStatus =
         action === "suspend" ? "suspended" : action === "ban" ? "banned" : action === "restore" ? "active" : target.status;
 
-      await db
-        .updateTable("users")
-        .set({
-          status: nextStatus,
-        })
-        .where("id", "=", id)
-        .execute();
+      await db.transaction().execute(async (trx) => {
+        await trx.updateTable("users").set({ status: nextStatus }).where("id", "=", id).execute();
+        if (action === "restore") await resetAccountInactivity(trx, id, now);
+      });
       if (action === "suspend" || action === "ban") {
         await deleteAllSessionsOfUser(db, id);
       }
@@ -874,7 +874,10 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
 
       if (body.action === "accept") {
         if (appeal.kind === "ban") {
-          await db.updateTable("users").set({ status: "active" }).where("id", "=", userId).execute();
+          await db.transaction().execute(async (trx) => {
+            await trx.updateTable("users").set({ status: "active" }).where("id", "=", userId).execute();
+            await resetAccountInactivity(trx, userId, now);
+          });
         } else if (appeal.kind === "bonus_freeze") {
           await db.updateTable("users").set({ bonus_frozen_until: null }).where("id", "=", userId).execute();
         }

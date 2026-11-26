@@ -5,6 +5,7 @@ import { loadSettings } from "./settings.js";
 import { runClassRecalc } from "./class-recalc.js";
 import { runBonusSettlement, runSeedPointsSettlement } from "./bonus.js";
 import { expireUserWarnings } from "./user-warnings.js";
+import { runAccountInactivity } from "./account-inactivity.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -41,7 +42,7 @@ export function nextRunAt(expression: string, from = Date.now()): number | null 
   return checked.ok ? checked.next : null;
 }
 
-type JobKey = "bonus" | "class" | "warnings";
+type JobKey = "bonus" | "class" | "warnings" | "inactivity";
 
 type JobState = {
   key: JobKey;
@@ -102,7 +103,7 @@ async function releaseLease(db: Db, key: string, owner: string): Promise<void> {
 }
 
 function jobEnabled(key: JobKey, settings: Settings): string | null {
-  if (key === "warnings") return "*/5 * * * *";
+  if (key === "warnings" || key === "inactivity") return "*/5 * * * *";
   if (key === "class") {
     return settings.classes.recalc_enabled ? settings.classes.recalc_cron : null;
   }
@@ -113,6 +114,7 @@ function buildJobs(settings: Settings, from: number): JobState[] {
   const jobs: JobState[] = [];
   const definitions: { key: JobKey; priority: number }[] = [
     { key: "warnings", priority: 0 },
+    { key: "inactivity", priority: 0 },
     { key: "bonus", priority: 1 },
     { key: "class", priority: 2 },
   ];
@@ -143,7 +145,10 @@ async function runJob(job: JobState): Promise<void> {
   if (!db) return;
   const intervalMs = job.intervalMs;
   try {
-    if (job.key === "warnings") {
+    if (job.key === "inactivity") {
+      const result = await runAccountInactivity(db);
+      if (result.notified || result.suspended) logger?.info(result, "account inactivity processed");
+    } else if (job.key === "warnings") {
       const expired = await expireUserWarnings(db);
       if (expired > 0) logger?.info({ expired }, "user warnings expired");
     } else if (job.key === "bonus") {
@@ -228,7 +233,7 @@ async function tick(generation: number): Promise<void> {
 }
 
 function cronForJob(key: JobKey): string {
-  if (key === "warnings") return "*/5 * * * *";
+  if (key === "warnings" || key === "inactivity") return "*/5 * * * *";
   // tick 期间设置不会切换（reload 会递增 generation）；从当前设置读取。
   const settings = settingsCache;
   if (!settings) return "* * * * *";

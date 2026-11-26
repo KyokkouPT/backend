@@ -12,6 +12,8 @@ import { migration031 } from "../src/db/migrations/031_email_verification_purpos
 import { migration032 } from "../src/db/migrations/032_registration_controls.js";
 import { assertRegistrationCapacity } from "../src/lib/registration-controls.js";
 import { randomBytes } from "node:crypto";
+import { migration037 } from "../src/db/migrations/037_account_inactivity.js";
+import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
 import { migration033 } from "../src/db/migrations/033_download_rules.js";
 import { migration034 } from "../src/db/migrations/034_login_security.js";
@@ -40,6 +42,8 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration032.up({ db, dialect: database.driver });
         await migration033.up({ db, dialect: database.driver });
         await migration034.up({ db, dialect: database.driver });
+        await migration037.up({ db, dialect: database.driver });
+        await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
         await migration036.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
@@ -117,6 +121,20 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         const expired = await Promise.all([expireUserWarnings(db, { userId: Number(recipient.id), now: warningTime + 86_400_000 }), expireUserWarnings(db, { userId: Number(recipient.id), now: warningTime + 86_400_000 })]);
         expect(expired.reduce((sum, count) => sum + count, 0)).toBe(3);
         expect(Number((await db.selectFrom("users").select("warnings").where("id", "=", recipient.id).executeTakeFirstOrThrow()).warnings)).toBe(2);
+        const lifecycleNow = Date.now();
+        await db.deleteFrom("inactivity_notices").where("user_id", "=", recipient.id).execute();
+        await db.updateTable("users").set({ status: "active", role: "user", created_at: lifecycleNow - 500 * 86_400_000,
+          last_seen_at: lifecycleNow - 400 * 86_400_000, raw_uploaded: 0, raw_downloaded: 0 }).where("id", "=", recipient.id).execute();
+        await saveInactivityPolicy(db, { ...await getInactivityPolicy(db), enabled: true,
+          policy: { no_transfer_days: 30, inactive_days: 180, parked_days: 365, notice_days: 7, exempt_rank: 100 } }, Number(user.id));
+        await db.updateTable("inactivity_policy").set({ cursor: 0 }).where("id", "=", 1).execute();
+        await Promise.all([runAccountInactivity(db, { now: lifecycleNow }), runAccountInactivity(db, { now: lifecycleNow })]);
+        expect(Number((await db.selectFrom("inactivity_notices").select("disable_at").where("user_id", "=", recipient.id).executeTakeFirstOrThrow()).disable_at)).toBe(lifecycleNow + 7 * 86_400_000);
+        await Promise.all([runAccountInactivity(db, { now: lifecycleNow + 7 * 86_400_000 }), runAccountInactivity(db, { now: lifecycleNow + 7 * 86_400_000 })]);
+        expect((await db.selectFrom("users").select("status").where("id", "=", recipient.id).executeTakeFirstOrThrow()).status).toBe("suspended");
+        expect(await db.selectFrom("audit_logs").select("id").where("action", "=", "account.inactivity_suspended").where("target_id", "=", String(recipient.id)).where("created_at", "=", lifecycleNow + 7 * 86_400_000).execute()).toHaveLength(1);
+        await saveInactivityPolicy(db, { ...await getInactivityPolicy(db), enabled: false }, Number(user.id));
+        await db.updateTable("users").set({ status: "active", last_seen_at: Date.now() }).where("id", "=", recipient.id).execute();
       } finally {
         setMailer(null);
         await db.destroy();

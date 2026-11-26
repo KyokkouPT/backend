@@ -7,6 +7,9 @@ import { accountParkingState, setAccountParking, previewAccountLifecycle } from 
 import { HttpProblem } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { loadSettings } from "../lib/settings.js";
+import { inactivityPolicy, inactivityPreviewResponse } from "@kyokkou/contracts";
+import { z } from "zod";
+import { getInactivityPolicy, saveInactivityPolicy, previewInactivity } from "../lib/account-inactivity.js";
 
 export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
@@ -24,6 +27,22 @@ export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConf
       const auth = requireAuth(request);
       if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
       return { settings: (await loadSettings(db)).account_lifecycle };
+    });
+    app.get(`${API_PREFIX}/staff/account-inactivity`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return getInactivityPolicy(db);
+    });
+    app.put(`${API_PREFIX}/staff/account-inactivity`, async (request) => {
+      const auth = requireAuth(request); assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return saveInactivityPolicy(db, parseOrThrow(inactivityPolicy, request.body ?? {}), Number(auth.user.id), request.ip);
+    });
+    app.get(`${API_PREFIX}/staff/account-inactivity/preview`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      const query = parseOrThrow(z.object({ after_id: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(50) }), request.query);
+      return inactivityPreviewResponse.parse(await previewInactivity(db, { afterId: query.after_id, limit: query.limit }));
     });
     app.post(`${API_PREFIX}/staff/account-lifecycle/preview`, async (request) => {
       const auth = requireAuth(request); assertCsrf(request, auth.session);

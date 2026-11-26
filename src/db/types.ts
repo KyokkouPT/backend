@@ -600,6 +600,8 @@ export interface PasswordResetsTable {
 }
 
 export interface Database {
+  inactivity_policy: { id: number; revision: number; enabled: number; policy_json: string; cursor: number };
+  inactivity_notices: { user_id: number; signature: string; notified_at: number; disable_at: number; disabled_at: number | null };
   user_warnings: { id: Generated<number>; user_id: number; actor_id: number | null; reason: string; expires_at: number | null; expired_at: number | null; revoked_at: number | null; created_at: number };
   account_lifecycle: { user_id: number; parked_at: number | null; updated_at: number };
   instance_meta: InstanceMetaTable;
