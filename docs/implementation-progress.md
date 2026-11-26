@@ -11,7 +11,7 @@
 - B1 已提交：backend e10b2ae / frontend 0f068b4；注册总量、同 IP、域名名单、待确认期限。四库并发测试与浏览器域名拒绝流程通过。
 - C1 已提交：backend d8511e2 / frontend eee48e9；下载确认前后 RSS 403→200，网页确认、发布和手机截图已保存。
 - B2a 登录安全已实现：默认关闭的账号/IP 滚动限流、TOTP 失败计数、权限化历史/重复 IP 检查和保留期清理；账号生命周期仍待实现。C2、D–H 与 I 总体验收尚未完成。
-- 当前 Docker 后端：35 文件 / 219 测试通过，typecheck/build 通过；前端 Docker typecheck/build 通过。
+- 当前 Docker 后端：36 文件 / 224 测试通过，typecheck/build 通过；前端 Docker typecheck/build 通过。
 - 测试基础设施提交：backend 999f8f7 / frontend 6fcf3df。原生隔离验收：API 31101、前端 31102；原站 31001/31002 未迁移。
 
 ## 对标逐项清单
@@ -193,3 +193,12 @@
 - ego-browser：后台启用→个人设置停放→刷新仍停放→解除→后台关闭；隔离QA已还原未停放和默认关闭。
 - 截图：_screenshots/b2-parking-policy-saved.png、b2-account-parked.png，已查看；个人设置截图仅截停放区域，避免包含 passkey。
 - 自动警告到期、不活跃通知/停用、豁免、预览及匿名化销毁仍待实现；B 阶段未完成。
+
+## B2c 活跃记录与只读策略预览（2026-11-26）
+
+- B2a 提交：backend 552500d / frontend 99b187c；B2b 提交：backend d348d4b / frontend 436c376。
+- 修复仅登录更新 last_seen_at 的问题：会话 API 与有效 announce 更新活跃，五分钟节流、防倒退；避免下一阶段误判浏览和保种用户。
+- 预览无实际流量/普通/停放档、提前通知窗口、管理与等级豁免；按 ID 分页，明确只读，不保存或执行策略。
+- Docker 后端 typecheck、224 测试、build 通过；四库覆盖活跃时间条件更新和预览查询。前端错误状态经浏览器复核，移动表格内部滚动且文档宽度等于 390px。
+- 截图：_screenshots/b2-lifecycle-readonly-preview.png、b2-lifecycle-preview-mobile.png，已查看。验收站只有两账号，因此列表分页边界由集成测试覆盖。
+- 尚未实现：警告到期、自动提前通知、租约任务停用、保留期/阻塞条件和匿名化销毁。预览不等于自动生命周期已交付。

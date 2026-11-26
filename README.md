@@ -316,3 +316,9 @@ GPL-3.0-or-later（GNU General Public License 第 3 版或更新版本）。完�
 ### 账号停放
 
 后台 /staff/account-lifecycle 使用 staff.settings 权限启用 account_lifecycle.parking_enabled（默认关闭）。用户在 /me/settings 登记或解除停放；关闭策略后仍可解除，重复或并发申请不重复记录状态变更。停放不改变账号状态、权限、H&R、考核或账本；本纵切没有自动停用或销毁任务。API：GET /api/v1/me/lifecycle、PUT /api/v1/me/lifecycle/parking，写接口校验 CSRF；读取及响应禁止缓存。
+
+### 不活跃账号策略试算（只读）
+
+POST /api/v1/staff/account-lifecycle/preview 需要 staff.settings 与 CSRF。后台 /staff/account-lifecycle 可试算无实际流量、普通不活跃、已停放三个档位，支持 0 关闭档位、通知提前期和等级豁免；管理角色/有效站务权限始终豁免，缺失等级保护性跳过。按账号 ID 游标分页，返回当前页，不把页内数量当全站总数。试算不保存策略、不发通知、不改变账号状态；自动执行和匿名化仍待后续纵切。
+
+活跃依据为最后登录、有效会话 API 请求及有效 Tracker announce，更新持久化 last_seen_at；网页/API 与 Tracker 写入按五分钟节流，并通过条件更新防止并发旧时间倒退。试算按精确毫秒阈值判断，不依赖页面四舍五入后的天数。

@@ -18,7 +18,8 @@ import { migration034 } from "../src/db/migrations/034_login_security.js";
 import { guardedLogin, loginIdentifierHash } from "../src/lib/login-security.js";
 import { HttpProblem } from "../src/lib/problem.js";
 import { migration035 } from "../src/db/migrations/035_account_parking.js";
-import { setAccountParking } from "../src/lib/account-lifecycle.js";
+import { setAccountParking, previewAccountLifecycle } from "../src/lib/account-lifecycle.js";
+import { touchAccountActivity } from "../src/lib/account-activity.js";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -96,6 +97,13 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         expect(new Set(parking.map((state) => state.parked_at)).size).toBe(1);
         await db.updateTable("site_settings").set({ value_json: JSON.stringify({ parking_enabled: false }) }).where("key", "=", "account_lifecycle").execute();
         expect((await setAccountParking(db, loginConfig, Number(user.id), false)).parked_at).toBeNull();
+        const activityTime = Date.now();
+        await db.updateTable("users").set({ last_seen_at: activityTime - 86_400_000 }).where("id", "=", user.id).execute();
+        await touchAccountActivity(db, Number(user.id), activityTime);
+        await touchAccountActivity(db, Number(user.id), activityTime - 1000);
+        expect(Number((await db.selectFrom("users").select("last_seen_at").where("id", "=", user.id).executeTakeFirstOrThrow()).last_seen_at)).toBe(activityTime);
+        const preview = await previewAccountLifecycle(db, { no_transfer_days: 30, inactive_days: 180, parked_days: 365, notice_days: 7, exempt_rank: 100 });
+        expect(preview.items.find((item) => item.user_id === Number(user.id))).toMatchObject({ action: "none", reason: "staff_exempt" });
       } finally {
         setMailer(null);
         await db.destroy();

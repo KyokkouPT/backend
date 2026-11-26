@@ -60,6 +60,8 @@ afterAll(async () => {
 
 describe("tracker announce", () => {
   it("registers a peer and persists the snatch", async () => {
+    const start = Date.now();
+    await ctx.db.updateTable("users").set({ last_seen_at: start - 40 * 86_400_000 }).where("username", "=", "axue").execute();
     const res = await ctx.app.inject({
       method: "GET",
       url: announcePath(axuePasskey, ZONE_HASH, "axue-1", { uploaded: 1000, left: 0 }),
@@ -89,6 +91,7 @@ describe("tracker announce", () => {
     expect(snatch).toBeTruthy();
     expect(Number(snatch?.uploaded)).toBe(1000);
     expect(snatch?.status).toBe("seeding");
+    expect(Number((await userRow("axue")).last_seen_at)).toBeGreaterThanOrEqual(start);
   });
 
   it("counts each peer session and never decreases persisted counters", async () => {

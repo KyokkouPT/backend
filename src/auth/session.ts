@@ -4,6 +4,7 @@ import type { Selectable } from "kysely";
 import type { Db } from "../db/db.js";
 import type { ClassesTable, SessionsTable, UsersTable } from "../db/types.js";
 import { computePermissions, loadClassById, loadClassBySlug, loadOverrides } from "../lib/classes.js";
+import { ACTIVITY_WRITE_INTERVAL_MS, touchAccountActivity } from "../lib/account-activity.js";
 
 export const SESSION_COOKIE = "kp_session";
 export const CSRF_COOKIE = "kp_csrf";
@@ -120,5 +121,10 @@ export function createAuthHook(db: Db) {
   return async function attachAuth(request: FastifyRequest): Promise<void> {
     const token = request.cookies?.[SESSION_COOKIE];
     request.auth = token ? await resolveSessionByToken(db, token) : null;
+    const user = request.auth?.user;
+    if (user?.status === "active" && request.url.startsWith("/api/v1/") &&
+        (user.last_seen_at === null || Number(user.last_seen_at) < Date.now() - ACTIVITY_WRITE_INTERVAL_MS)) {
+      await touchAccountActivity(db, Number(user.id));
+    }
   };
 }

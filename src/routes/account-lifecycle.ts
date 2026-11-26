@@ -1,9 +1,9 @@
 import type { FastifyPluginAsync } from "fastify";
-import { API_PREFIX, PERMISSIONS, accountLifecycleSettings, accountParkingBody, accountParkingResponse } from "@kyokkou/contracts";
+import { API_PREFIX, PERMISSIONS, accountLifecycleSettings, accountParkingBody, accountParkingResponse, accountLifecyclePreviewBody, accountLifecyclePreviewResponse } from "@kyokkou/contracts";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
-import { accountParkingState, setAccountParking } from "../lib/account-lifecycle.js";
+import { accountParkingState, setAccountParking, previewAccountLifecycle } from "../lib/account-lifecycle.js";
 import { HttpProblem } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { loadSettings } from "../lib/settings.js";
@@ -24,6 +24,12 @@ export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConf
       const auth = requireAuth(request);
       if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
       return { settings: (await loadSettings(db)).account_lifecycle };
+    });
+    app.post(`${API_PREFIX}/staff/account-lifecycle/preview`, async (request) => {
+      const auth = requireAuth(request); assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      const body = parseOrThrow(accountLifecyclePreviewBody, request.body ?? {});
+      return accountLifecyclePreviewResponse.parse(await previewAccountLifecycle(db, body.policy, { afterId: body.after_id, limit: body.limit }));
     });
     app.put(`${API_PREFIX}/staff/account-lifecycle`, async (request) => {
       const auth = requireAuth(request); assertCsrf(request, auth.session);

@@ -1,6 +1,7 @@
 import type { Selectable } from "kysely";
 import type { Db } from "../db/db.js";
 import { evaluateHnr } from "../lib/hnr.js";
+import { touchAccountActivity } from "../lib/account-activity.js";
 import type { TorrentsTable, UsersTable } from "../db/types.js";
 
 type UserRow = Selectable<UsersTable>;
@@ -34,6 +35,7 @@ export async function recordAnnounce(
   const now = Date.now();
 
   await db.transaction().execute(async (trx) => {
+    await touchAccountActivity(trx, Number(input.user.id), now);
     const existing = await trx
       .selectFrom("snatches")
       .selectAll()
