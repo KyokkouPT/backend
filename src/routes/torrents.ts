@@ -16,6 +16,7 @@ import { assertCsrf } from "../auth/csrf.js";
 import { computePermissions, loadClassById, loadClassBySlug, loadOverrides } from "../lib/classes.js";
 import { parseTorrent, rewriteAnnounce } from "../lib/bencode.js";
 import { parseDownHashUid, verifyDownHash } from "../lib/downhash.js";
+import { assertDownloadRulesAccepted } from "../lib/download-rules.js";
 import { HttpProblem, badRequest, conflict, notFound, unauthorized } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { parseOrThrow } from "../lib/validate.js";
@@ -365,6 +366,7 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
     });
 
     app.get("/t/:id/download", async (request, reply) => {
+      reply.header("cache-control", "private, no-store");
       const id = Number((request.params as { id: string }).id);
 
       // Cookie 或短期 downhash 二选一：RSS 客户端没有 session。
@@ -402,6 +404,8 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       if (!permissions.includes("torrent.download")) {
         throw new HttpProblem(403, "forbidden", "当前等级不能下载种子");
       }
+
+      await assertDownloadRulesAccepted(db, Number(user.id));
 
       const row = await db
         .selectFrom("torrents")

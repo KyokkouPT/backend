@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { downloadRulesFor } from "../lib/download-rules.js";
 import {
   API_PREFIX,
   announcement as announcementSchema,
@@ -157,6 +158,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
           ...(options.staffPermissions.includes(PERMISSIONS.staffSettings)
             ? [
                 { key: "staff-settings", href: "/staff/settings", label: "站点设置", icon: "settings" },
+                { key: "staff-download-rules", href: "/staff/download-rules", label: "下载规则", icon: "scroll-text" },
                 { key: "staff-sections", href: "/staff/sections", label: "分区", icon: "layers" },
               ]
             : []),
@@ -454,6 +456,7 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         counts,
         me: auth ? toUserSummary(auth.user, auth.class) : null,
         config_version: "1",
+        download_rules: await downloadRulesFor(db, auth ? Number(auth.user.id) : null),
       });
     });
 

@@ -12,6 +12,8 @@ import { migration031 } from "../src/db/migrations/031_email_verification_purpos
 import { migration032 } from "../src/db/migrations/032_registration_controls.js";
 import { assertRegistrationCapacity } from "../src/lib/registration-controls.js";
 import { randomBytes } from "node:crypto";
+import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
+import { migration033 } from "../src/db/migrations/033_download_rules.js";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -28,6 +30,7 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         expect(await runMigrations(db, database.driver)).toEqual([]);
         await migration031.up({ db, dialect: database.driver });
         await migration032.up({ db, dialect: database.driver });
+        await migration033.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
         const settings = await db.selectFrom("site_settings").selectAll().orderBy("key").execute();
         await forceOwner(db, { username: "matrix-owner", password: "matrix-owner-pass", nodeEnv: "test" });
@@ -61,6 +64,15 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         expect(quotaAttempts.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
         const rejected = quotaAttempts.find((outcome) => outcome.status === "rejected");
         expect(rejected?.status === "rejected" ? (rejected.reason as { code: string }).code : null).toBe("registration_ip_limit");
+        const rules = await db.selectFrom("download_rule_state").select("draft_revision").where("id", "=", 1).executeTakeFirstOrThrow();
+        await saveDownloadRulesDraft(db, { markdown: "# Matrix download rules", revision: Number(rules.draft_revision) }, Number(user.id));
+        const publications = await Promise.allSettled([publishDownloadRules(db, Number(rules.draft_revision) + 1, Number(user.id)), publishDownloadRules(db, Number(rules.draft_revision) + 1, Number(user.id))]);
+        const successful = publications.filter((result) => result.status === "fulfilled");
+        expect(successful).toHaveLength(1);
+        const version = successful[0]?.status === "fulfilled" ? successful[0].value : 0;
+        await expect(assertDownloadRulesAccepted(db, Number(user.id))).rejects.toMatchObject({ code: "download_rules_confirmation_required" });
+        await Promise.all([acceptDownloadRules(db, Number(user.id), version), acceptDownloadRules(db, Number(user.id), version)]);
+        await expect(assertDownloadRulesAccepted(db, Number(user.id))).resolves.toBeUndefined();
       } finally {
         setMailer(null);
         await db.destroy();

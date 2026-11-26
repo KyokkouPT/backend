@@ -31,6 +31,7 @@ import { migration029 } from "./029_password_resets.js";
 import { migration030 } from "./030_email_verification.js";
 import { migration031 } from "./031_email_verification_purpose.js";
 import { migration032 } from "./032_registration_controls.js";
+import { migration033 } from "./033_download_rules.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -66,6 +67,7 @@ export const migrations: Migration[] = [
   migration030,
   migration031,
   migration032,
+  migration033,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

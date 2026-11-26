@@ -172,6 +172,12 @@ MySQL/MariaDB/PostgreSQL 为测试专用容器，无宿主数据库端口；SQLi
 
 ## `.torrent` 与 info 原始字节
 
+### 下载规则确认
+
+`/staff/download-rules` 管理草稿、启用状态和明确发布；`/download-rules` 由账号确认当前版本。未发布时默认不拦截。草稿保存不触发重新确认；发布新版本后，网页下载、`/rss`、`/rss.xml` 和旧 downhash 下载均重新检查账号确认记录，未确认返回 `403 download_rules_confirmation_required` 的 problem+json，并禁止缓存。Tracker announce/scrape 不受此规则影响。
+
+接口：`GET /api/v1/download-rules`、`POST /api/v1/download-rules/accept`（version）；Staff `GET/PUT /api/v1/staff/download-rules`（markdown/revision/可选 enabled），`POST /api/v1/staff/download-rules/publish`（revision）。写接口校验 CSRF；Staff 沿用 `staff.settings` 权限。草稿和发布采用修订号校验，陈旧提交返回 409。确认按账号/版本幂等保存；有发布或确认历史的账号不能直接物理删除。
+
 - 上传时用自研 bencode 解析器取 `info` 字典的原始区间，`info_hash = sha1(info 原始字节)`；数据库同时保存原始 `.torrent`（`torrents.torrent_blob`）。
 - 下载时只重写顶层 `announce`（删除 `announce-list`），其余字段沿用原始字节片段，`info` 完全不动，所以 info_hash 不变。
 - 下载端点接受 Cookie 或 `?downhash=`（RSS 场景）；两者都注入对应用户 passkey，未通过校验返回 401。

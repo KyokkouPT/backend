@@ -462,6 +462,8 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
         db.selectFrom("reports").select((eb) => eb.fn.countAll<number>().as("count")).where("reporter_id", "=", id).executeTakeFirst(),
         db.selectFrom("anomalies").select((eb) => eb.fn.countAll<number>().as("count")).where("user_id", "=", id).executeTakeFirst(),
         db.selectFrom("appeals").select((eb) => eb.fn.countAll<number>().as("count")).where("user_id", "=", id).executeTakeFirst(),
+        db.selectFrom("download_rule_acceptances").select((eb) => eb.fn.countAll<number>().as("count")).where("user_id", "=", id).executeTakeFirst(),
+        db.selectFrom("download_rule_versions").select((eb) => eb.fn.countAll<number>().as("count")).where("publisher_id", "=", id).executeTakeFirst(),
       ]);
       const total = counts.reduce((sum, row) => sum + Number(row?.count ?? 0), 0);
       if (total > 0) {

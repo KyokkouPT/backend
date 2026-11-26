@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { assertDownloadRulesAccepted } from "../lib/download-rules.js";
 import { sql } from "kysely";
 import {
   API_PREFIX,
@@ -397,6 +398,8 @@ export function economyRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       if (!user || user.status !== "active") {
         return reply.status(403).send("invalid passkey");
       }
+
+      await assertDownloadRulesAccepted(db, Number(user.id));
 
       const settings = await loadSettings(db);
       const filters = buildRssFilters(query);

@@ -649,4 +649,7 @@ export interface Database {
   password_resets: PasswordResetsTable;
   email_verifications: EmailVerificationsTable;
   registration_guard: { id: number; revision: number };
+  download_rule_state: { id: number; draft_markdown: string; draft_revision: number; lock_revision: number; current_version: number; enabled: number };
+  download_rule_versions: { version: number; markdown: string; published_at: number; publisher_id: number };
+  download_rule_acceptances: { user_id: number; version: number; accepted_at: number };
 }
