@@ -7,6 +7,7 @@ import { runBonusSettlement, runSeedPointsSettlement } from "./bonus.js";
 import { expireUserWarnings } from "./user-warnings.js";
 import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
+import { runAccountErasure } from "./account-erasure.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -150,6 +151,8 @@ async function runJob(job: JobState): Promise<void> {
     if (job.key === "inactivity") {
       const result = await runAccountInactivity(db);
       if (result.notified || result.suspended) logger?.info(result, "account inactivity processed");
+      const erasure = await runAccountErasure(db);
+      if (erasure.notified || erasure.anonymized) logger?.info(erasure, "account anonymization processed");
       await deliverLifecycleMail(db, { baseUrl: state.baseUrl });
     } else if (job.key === "warnings") {
       const expired = await expireUserWarnings(db);

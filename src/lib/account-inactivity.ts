@@ -118,6 +118,7 @@ export async function resetAccountInactivity(db: Db, userId: number, now: number
   await db.updateTable("users").set({ last_seen_at: now, suspended_until: null }).where("id", "=", userId).execute();
   await db.deleteFrom("inactivity_notices").where("user_id", "=", userId).execute();
   await cancelLifecycleMail(db, userId);
+  await db.deleteFrom("account_erasure_notices").where("user_id", "=", userId).execute();
 }
 
 async function audit(db: Db, userId: number, action: string, details: object, now: number) {

@@ -7,6 +7,7 @@ import {
   requestsResponse,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
+import { lockMutableAccount } from "../lib/account-identity.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { createNotification } from "../lib/notifications.js";
 import { HttpProblem, badRequest, conflict, forbidden, notFound } from "../lib/problem.js";
@@ -97,6 +98,7 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
 
       const now = Date.now();
       await db.transaction().execute(async (trx) => {
+        await lockMutableAccount(trx, Number(auth.user.id));
         const current = await trx
           .selectFrom("users")
           .select("bonus")

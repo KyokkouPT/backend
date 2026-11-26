@@ -66,7 +66,9 @@ export async function deliverLifecycleMail(db: Db, options: { now?: number; limi
     // A restored/active account must not receive an obsolete suspension/erasure notice.
     const notice = await db.selectFrom("inactivity_notices").selectAll().where("user_id", "=", row.user_id).executeTakeFirst();
     const valid = row.kind !== "inactivity" || (notice?.signature === row.signature && notice.disabled_at === null && Number(notice.disable_at) > now && Number(user?.last_seen_at ?? 0) <= Number(row.created_at));
-    if (!currentSettings.enabled || !valid || !user || user.email_verified_at === null || (user.status !== "active" && user.status !== "suspended")) {
+    const erasureNotice = row.kind === "erasure" ? await db.selectFrom("account_erasure_notices").selectAll().where("user_id", "=", row.user_id).executeTakeFirst() : null;
+    const validErasure = row.kind !== "erasure" || (erasureNotice?.signature === row.signature && Number(erasureNotice.erase_at) > now && user?.status === "suspended" && Number(user.last_seen_at ?? 0) <= Number(row.created_at));
+    if (!currentSettings.enabled || !valid || !validErasure || !user || user.email_verified_at === null || (user.status !== "active" && user.status !== "suspended")) {
       await db.updateTable("lifecycle_mail").set({ status: "cancelled", locked_until: 0, claim: null, last_error: "notice_obsolete_or_recipient_unavailable" }).where("key", "=", row.key).where("claim", "=", claim).execute();
       result.cancelled++;
       continue;

@@ -13,6 +13,7 @@ import { loadAppeals } from "../lib/appeals.js";
 import { HttpProblem, badRequest, conflict, notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeUsername } from "../lib/username.js";
+import { lockMutableAccount } from "../lib/account-identity.js";
 
 export function appealRoutes(deps: { db: Db }): FastifyPluginAsync {
   return async (app) => {
@@ -30,8 +31,9 @@ export function appealRoutes(deps: { db: Db }): FastifyPluginAsync {
       assertCsrf(request, auth.session);
       const body = parseOrThrow(createAppealBody, request.body ?? {});
 
-      await db
-        .insertInto("appeals")
+      await db.transaction().execute(async (trx) => {
+        await lockMutableAccount(trx, Number(auth.user.id));
+        await trx.insertInto("appeals")
         .values({
           user_id: Number(auth.user.id),
           kind: body.kind,
@@ -44,6 +46,7 @@ export function appealRoutes(deps: { db: Db }): FastifyPluginAsync {
           created_at: Date.now(),
         })
         .execute();
+      });
 
       return reply.status(201).send({ ok: true });
     });
@@ -112,8 +115,13 @@ export function appealRoutes(deps: { db: Db }): FastifyPluginAsync {
       }
       if (user.status === "active") throw badRequest("appeal_not_needed", "账号状态正常，无需申诉");
 
-      await db
-        .insertInto("appeals")
+      await db.transaction().execute(async (trx) => {
+        await lockMutableAccount(trx, Number(user.id));
+        const current = await trx.selectFrom("users").select(["password_hash", "email", "username"]).where("id", "=", user.id).executeTakeFirstOrThrow();
+        if (current.password_hash !== user.password_hash || current.email !== user.email || current.username !== user.username) {
+          throw new HttpProblem(401, "invalid_credentials", "用户名、邮箱或密码不正确");
+        }
+        await trx.insertInto("appeals")
         .values({
           user_id: Number(user.id),
           kind: "ban",
@@ -126,6 +134,7 @@ export function appealRoutes(deps: { db: Db }): FastifyPluginAsync {
           created_at: Date.now(),
         })
         .execute();
+      });
 
       return reply.status(201).send({ ok: true });
     });

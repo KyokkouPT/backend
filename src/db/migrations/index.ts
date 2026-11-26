@@ -37,6 +37,7 @@ import { migration035 } from "./035_account_parking.js";
 import { migration036 } from "./036_user_warnings.js";
 import { migration037 } from "./037_account_inactivity.js";
 import { migration038 } from "./038_lifecycle_mail.js";
+import { migration039 } from "./039_account_anonymization.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -78,6 +79,7 @@ export const migrations: Migration[] = [
   migration036,
   migration037,
   migration038,
+  migration039,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

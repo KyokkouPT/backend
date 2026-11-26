@@ -5,6 +5,7 @@ import type { Db } from "../db/db.js";
 import type { ClassesTable, SessionsTable, UsersTable } from "../db/types.js";
 import { computePermissions, loadClassById, loadClassBySlug, loadOverrides } from "../lib/classes.js";
 import { ACTIVITY_WRITE_INTERVAL_MS, touchAccountActivity } from "../lib/account-activity.js";
+import { lockMutableAccount } from "../lib/account-identity.js";
 
 export const SESSION_COOKIE = "kp_session";
 export const CSRF_COOKIE = "kp_csrf";
@@ -41,6 +42,7 @@ export async function createSession(
   userId: number,
   meta: { ip?: string; userAgent?: string },
 ): Promise<{ token: string; csrfToken: string; expiresAt: number }> {
+  await lockMutableAccount(db, userId);
   const token = newToken();
   const csrfToken = newToken();
   const now = Date.now();

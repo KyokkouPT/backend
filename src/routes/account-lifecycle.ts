@@ -12,10 +12,36 @@ import { z } from "zod";
 import { getInactivityPolicy, saveInactivityPolicy, previewInactivity } from "../lib/account-inactivity.js";
 import { lifecycleMailSettingsBody } from "@kyokkou/contracts";
 import { lifecycleMailStatus, saveLifecycleMailSettings } from "../lib/lifecycle-mail.js";
+import { saveAccountErasureBody, previewAccountErasureBody, accountErasurePreviewResponse } from "@kyokkou/contracts";
+import { getAccountErasureSettings, saveAccountErasureSettings, previewAccountErasure } from "../lib/account-erasure.js";
 
 export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
     app.addHook("onSend", async (_request, reply, payload) => { reply.header("cache-control", "private, no-store"); return payload; });
+    app.get(`${API_PREFIX}/staff/account-erasure`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return getAccountErasureSettings(db);
+    });
+    app.put(`${API_PREFIX}/staff/account-erasure`, async (request) => {
+      const auth = requireAuth(request);
+      assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return saveAccountErasureSettings(db, parseOrThrow(saveAccountErasureBody, request.body ?? {}), Number(auth.user.id), request.ip);
+    });
+    app.get(`${API_PREFIX}/staff/account-erasure/preview`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      const query = parseOrThrow(z.object({ after_id: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(50) }), request.query);
+      return accountErasurePreviewResponse.parse(await previewAccountErasure(db, { afterId: query.after_id, limit: query.limit }));
+    });
+    app.post(`${API_PREFIX}/staff/account-erasure/preview`, async (request) => {
+      const auth = requireAuth(request);
+      assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      const body = parseOrThrow(previewAccountErasureBody, request.body ?? {});
+      return accountErasurePreviewResponse.parse(await previewAccountErasure(db, { policy: body.policy, afterId: body.after_id, limit: body.limit, actorId: Number(auth.user.id) }));
+    });
     app.get(`${API_PREFIX}/me/lifecycle`, async (request) => {
       const auth = requireAuth(request);
       return accountParkingResponse.parse(await accountParkingState(db, Number(auth.user.id)));

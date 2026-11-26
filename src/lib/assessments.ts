@@ -19,6 +19,7 @@ import { applyClassChange } from "./class-recalc.js";
 import { loadClassById, loadClassBySlug } from "./classes.js";
 import { createNotification } from "./notifications.js";
 import { badRequest, conflict } from "./problem.js";
+import { lockMutableAccount } from "./account-identity.js";
 
 const GB = 1024 ** 3;
 const ACTIVE_STATUSES = ["assigned", "claimed", "in_progress"] as const;
@@ -738,6 +739,19 @@ export async function resolveAssessmentUsers(
 }
 
 export async function createAssignment(
+  db: Db,
+  assessment: ParsedAssessment,
+  userId: number,
+  assignedBy: number | null,
+  source: "claim" | "assign" = "assign",
+): Promise<AssignmentRow> {
+  return db.transaction().execute(async (trx) => {
+    await lockMutableAccount(trx, userId);
+    return createAssignmentLocked(trx, assessment, userId, assignedBy, source);
+  });
+}
+
+async function createAssignmentLocked(
   db: Db,
   assessment: ParsedAssessment,
   userId: number,

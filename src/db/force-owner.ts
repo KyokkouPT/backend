@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hashPassword } from "../auth/password.js";
 import { USERNAME_PATTERN } from "../lib/username.js";
 import type { Db } from "./db.js";
+import { lockMutableAccount } from "../lib/account-identity.js";
 
 /** Isolated development recovery: never seed settings, sections or demo accounts. */
 export async function forceOwner(db: Db, input: { username: string; password: string; nodeEnv: string }) {
@@ -25,6 +26,7 @@ export async function forceOwner(db: Db, input: { username: string; password: st
       max_class_once: Number(owner.id), class_locked_until: null, demote_due_at: null,
     };
     if (existing) {
+      await lockMutableAccount(trx, Number(existing.id));
       await trx.updateTable("users").set(values).where("id", "=", existing.id).execute();
     } else {
       await trx.insertInto("users").values({

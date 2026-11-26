@@ -5,6 +5,7 @@ import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeUsername } from "../lib/username.js";
+import { lockMutableAccount } from "../lib/account-identity.js";
 
 export function reportRoutes(deps: { db: Db }): FastifyPluginAsync {
   return async (app) => {
@@ -16,26 +17,31 @@ export function reportRoutes(deps: { db: Db }): FastifyPluginAsync {
       const body = parseOrThrow(createReportBody, request.body ?? {});
 
       let label = "";
+      let targetUserId: number | null = null;
       if (body.target_type === "torrent") {
         const torrent = await db
           .selectFrom("torrents")
-          .select("name")
+          .select(["name", "uploader_id"])
           .where("id", "=", Number(body.target_id))
           .executeTakeFirst();
         if (!torrent) throw notFound("target_not_found", "举报对象不存在");
         label = torrent.name;
+        targetUserId = Number(torrent.uploader_id);
       } else {
         const target = await db
           .selectFrom("users")
-          .select("username")
+          .select(["id", "username"])
           .where("username", "=", normalizeUsername(body.target_id))
           .executeTakeFirst();
         if (!target) throw notFound("target_not_found", "举报对象不存在");
         label = target.username;
+        targetUserId = Number(target.id);
       }
 
-      await db
-        .insertInto("reports")
+      await db.transaction().execute(async (trx) => {
+        const accounts = [...new Set([Number(auth.user.id), ...(targetUserId === null ? [] : [targetUserId])])].sort((a, b) => a - b);
+        for (const userId of accounts) await lockMutableAccount(trx, userId);
+        await trx.insertInto("reports")
         .values({
           reporter_id: Number(auth.user.id),
           target_type: body.target_type,
@@ -49,6 +55,7 @@ export function reportRoutes(deps: { db: Db }): FastifyPluginAsync {
           created_at: Date.now(),
         })
         .execute();
+      });
 
       return reply.status(201).send({ ok: true });
     });

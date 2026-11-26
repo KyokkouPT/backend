@@ -600,6 +600,10 @@ export interface PasswordResetsTable {
 }
 
 export interface Database {
+  account_erasure_policy: { id: number; revision: number; enabled: number; policy_json: string; cursor: number };
+  account_erasure_notices: { user_id: number; signature: string; notified_at: number; erase_at: number };
+  anonymized_accounts: { user_id: number; anonymized_at: number };
+  account_erasure_previews: { token_hash: string; actor_id: number; revision: number; policy_hash: string; expires_at: number };
   lifecycle_mail_settings: { id: number; enabled: number; revision: number };
   lifecycle_mail: { key: string; user_id: number; kind: string; signature: string; subject: string; body: string;
     status: string; attempts: number; next_attempt_at: number; locked_until: number; claim: string | null;

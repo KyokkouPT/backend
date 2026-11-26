@@ -14,6 +14,8 @@ import { assertRegistrationCapacity } from "../src/lib/registration-controls.js"
 import { randomBytes } from "node:crypto";
 import { migration037 } from "../src/db/migrations/037_account_inactivity.js";
 import { migration038 } from "../src/db/migrations/038_lifecycle_mail.js";
+import { migration039 } from "../src/db/migrations/039_account_anonymization.js";
+import { getAccountErasureSettings, previewAccountErasure, saveAccountErasureSettings, runAccountErasure } from "../src/lib/account-erasure.js";
 import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
 import { migration033 } from "../src/db/migrations/033_download_rules.js";
@@ -45,6 +47,8 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration034.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration038.up({ db, dialect: database.driver });
+        await migration039.up({ db, dialect: database.driver });
+        await migration039.up({ db, dialect: database.driver });
         await migration038.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
@@ -138,6 +142,23 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         expect(await db.selectFrom("audit_logs").select("id").where("action", "=", "account.inactivity_suspended").where("target_id", "=", String(recipient.id)).where("created_at", "=", lifecycleNow + 7 * 86_400_000).execute()).toHaveLength(1);
         await saveInactivityPolicy(db, { ...await getInactivityPolicy(db), enabled: false }, Number(user.id));
         await db.updateTable("users").set({ status: "active", last_seen_at: Date.now() }).where("id", "=", recipient.id).execute();
+        const suffix = randomBytes(8).toString("hex");
+        const basicClass = await db.selectFrom("classes").select("id").where("slug", "=", "user").executeTakeFirstOrThrow();
+        await db.insertInto("users").values({ ...fields, username: `erase-${suffix}`, email: `${suffix}@example.invalid`, passkey: randomBytes(16).toString("hex"),
+          role: "user", class_key: "user", class_id: Number(basicClass.id), status: "suspended", created_at: lifecycleNow - 600 * 86_400_000, last_seen_at: lifecycleNow - 500 * 86_400_000 }).execute();
+        const erasureUser = await db.selectFrom("users").select("id").where("username", "=", `erase-${suffix}`).executeTakeFirstOrThrow();
+        await db.insertInto("inactivity_notices").values({ user_id: Number(erasureUser.id), signature: "matrix-erasure", notified_at: lifecycleNow - 410 * 86_400_000,
+          disable_at: lifecycleNow - 400 * 86_400_000, disabled_at: lifecycleNow - 400 * 86_400_000 }).execute();
+        const erasureSettings = await getAccountErasureSettings(db);
+        const erasurePreview = await previewAccountErasure(db, { actorId: Number(user.id) });
+        await saveAccountErasureSettings(db, { ...erasureSettings, enabled: true, preview_token: erasurePreview.preview_token }, Number(user.id));
+        await db.updateTable("account_erasure_policy").set({ cursor: 0 }).where("id", "=", 1).execute();
+        await Promise.all([runAccountErasure(db, { now: lifecycleNow }), runAccountErasure(db, { now: lifecycleNow })]);
+        expect(Number((await db.selectFrom("account_erasure_notices").select("erase_at").where("user_id", "=", erasureUser.id).executeTakeFirstOrThrow()).erase_at)).toBe(lifecycleNow + 30 * 86_400_000);
+        await Promise.all([runAccountErasure(db, { now: lifecycleNow + 30 * 86_400_000 }), runAccountErasure(db, { now: lifecycleNow + 30 * 86_400_000 })]);
+        expect((await db.selectFrom("users").select("username").where("id", "=", erasureUser.id).executeTakeFirstOrThrow()).username).toMatch(/^anon_/);
+        expect(await db.selectFrom("anonymized_accounts").select("user_id").where("user_id", "=", erasureUser.id).execute()).toHaveLength(1);
+        await saveAccountErasureSettings(db, { ...await getAccountErasureSettings(db), enabled: false }, Number(user.id));
       } finally {
         setMailer(null);
         await db.destroy();
