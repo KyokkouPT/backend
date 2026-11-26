@@ -36,6 +36,7 @@ import { HttpProblem, badRequest, conflict } from "../lib/problem.js";
 import { verifyTotp } from "../lib/totp.js";
 import { createNotification, unreadNotificationCount } from "../lib/notifications.js";
 import { loadSettings } from "../lib/settings.js";
+import { assertEmailDomainAllowed, assertRegistrationCapacity, registrationIpHash } from "../lib/registration-controls.js";
 import { numberCount, toUserSummary } from "../lib/serialize.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeUsername, validateUsername } from "../lib/username.js";
@@ -283,6 +284,7 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
 
         const username = usernameOrThrow(body.username);
         const email = body.email.trim().toLowerCase();
+        assertEmailDomainAllowed(email, settings.registration);
         if (inviteUsername !== null && username !== inviteUsername) {
           throw badRequest("invite_username_mismatch", "用户名与邀请码预注册用户名不一致");
         }
@@ -300,14 +302,17 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         const passwordHash = await hashPassword(body.password);
         const passkey = randomBytes(16).toString("hex");
         const defaultClass = await loadClassBySlug(db, "user");
+        const ipHash = registrationIpHash(request.ip, config.sessionSecret);
 
         await db.transaction().execute(async (trx) => {
+          await assertRegistrationCapacity(trx, settings.registration, ipHash);
           if (inviteCode.length > 0) {
             const consumed = await trx
               .updateTable("invites")
               .set({ status: "used", used_at: now })
               .where(sql<SqlBool>`upper(${sql.ref("code")}) = ${inviteCode}`)
               .where("status", "=", "unused")
+              .where("expires_at", ">", Date.now())
               .execute();
             if (Number(consumed[0]?.numUpdatedRows ?? 0) === 0) {
               throw badRequest("invalid_invite", "邀请码已被使用");
@@ -320,6 +325,9 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
               username,
               email,
               email_verified_at: outcome.mode === "email" ? null : now,
+              registration_ip_hash: ipHash,
+              registration_expires_at: outcome.mode !== "automatic" && settings.registration.pending_ttl_hours > 0
+                ? now + settings.registration.pending_ttl_hours * 3_600_000 : null,
               password_hash: passwordHash,
               passkey,
               role: "user",
@@ -375,6 +383,12 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
               .where(sql<SqlBool>`upper(${sql.ref("code")}) = ${inviteCode}`)
               .execute();
           }
+        }).catch((error: unknown) => {
+          const code = (error as { code?: string }).code;
+          if (code === "23505" || code === "ER_DUP_ENTRY" || code === "SQLITE_CONSTRAINT_UNIQUE") {
+            throw conflict("account_exists", "用户名或邮箱已被使用");
+          }
+          throw error;
         });
 
         const user = await db

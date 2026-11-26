@@ -19,6 +19,7 @@ import { deleteAllSessionsOfUser, sha256 } from "../auth/session.js";
 import { HttpProblem, badRequest, conflict } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { issueEmailVerification } from "../lib/email-verification.js";
+import { assertEmailDomainAllowed } from "../lib/registration-controls.js";
 import {
   generateRecoveryCodes,
   generateTotpSecret,
@@ -127,6 +128,7 @@ export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPlug
         if (existing) throw conflict("email_taken", "邮箱已被使用");
         if (email !== auth.user.email) {
           const settings = await loadSettings(db);
+          assertEmailDomainAllowed(email, settings.registration);
           // Account email changes always require confirmation, independently of signup mode.
           await issueEmailVerification(db, config, settings.registration, {
             id: Number(auth.user.id), username: auth.user.username, email,

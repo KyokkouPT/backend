@@ -59,6 +59,7 @@ describe("migrations", () => {
         { version: 29, name: "password_resets" },
         { version: 30, name: "email_verification" },
         { version: 31, name: "email_verification_purpose" },
+        { version: 32, name: "registration_controls" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

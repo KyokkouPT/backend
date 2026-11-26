@@ -198,7 +198,7 @@ MySQL/MariaDB/PostgreSQL 为测试专用容器，无宿主数据库端口；SQLi
 3. 打开 `/setup`，填写站点信息 + 管理员用户名/邮箱/密码
 4. 安装完成后自动以该管理员身份登录
 
-`instance_meta.install_state=ready` 只由 setup 向导写入。
+正式安装通过 setup 写入 `instance_meta.install_state=ready`；开发演示 seed 也会写入此状态，不能用于正式初始化。
 
 ### 为什么生产环境禁止 `pnpm seed`
 
@@ -249,10 +249,15 @@ $env:SEED_PASSWORD="dev-password"; pnpm seed --force-owner=lightbringer
 - 入口：`POST /api/v1/auth/verify-email`、`POST /api/v1/auth/verify-email/resend`。
 - token 只存 SHA-256，一次性、可配置有效期（`verification_token_ttl_hours`，1–720 小时）。
 - 防枚举：重发接口对不存在账号返回相同 200 响应。
-- `email` 模式下修改邮箱会把账号重新置为 `pending_email`，强制重新验证并撤销会话。
+- 所有模式下修改邮箱均先验证新地址；确认前保留旧邮箱和会话，确认后切换并撤销会话。
 - 迁移 030 会把存量用户标记为已验证，避免升级后账号被锁死。
 
 ## 密码找回（可配置）
+
+### 注册风控
+
+Staff → 站点设置提供 `max_users`、`max_accounts_per_ip`、`pending_ttl_hours`（均默认 0，即不限制），以及邮箱域名允许/禁止名单（默认空）。禁止名单优先；根域精确匹配，`*.example.com` 仅匹配子域；国际域名使用 Punycode。新邮箱变更也遵守域名规则。
+开放与邀请注册执行相同限制；事务先锁定注册计数，再检查名额、消费邀请和创建账号。名额失败不消耗邀请。IP 使用带密钥哈希保存，旧账号不补写或追溯封锁。已有账号计入站点总量，待确认期限仅在新注册时设置；过期确认不能激活账号，需管理员处理，不在此步骤删除账号。
 
 - 入口：`POST /api/v1/auth/password/request`、`POST /api/v1/auth/password/reset`。
 - 请求接口对存在/不存在账号返回相同 200 响应；token 只存 SHA-256，默认 60 分钟过期、一次性使用。

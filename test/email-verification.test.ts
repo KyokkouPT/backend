@@ -256,6 +256,18 @@ describe("registration email verification", () => {
     expect((res.json() as { code: string }).code).toBe("invalid_verification_token");
   });
 
+  it("rejects registration after its account confirmation deadline even when the token is valid", async () => {
+    await setVerification("email");
+    await signup("deadline-user", "deadline-user@example.com");
+    const token = extractToken(sent[0]?.text ?? "");
+    await ctx.db.updateTable("users").set({ registration_expires_at: Date.now() - 1 }).where("username", "=", "deadline-user").execute();
+    const pair = await csrfPair();
+    const response = await ctx.app.inject({ method: "POST", url: `${API_PREFIX}/auth/verify-email`,
+      headers: { cookie: pair.cookie, "x-csrf-token": pair.token }, payload: { token } });
+    expect(response.statusCode).toBe(400);
+    expect((await ctx.db.selectFrom("users").select("status").where("username", "=", "deadline-user").executeTakeFirstOrThrow()).status).toBe("pending_email");
+  });
+
   it("admin mode: registration stays pending and cannot log in", async () => {
     await setVerification("admin");
     const res = await signup("pending-user", "pending-user@example.com");

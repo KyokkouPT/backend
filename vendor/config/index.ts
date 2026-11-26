@@ -26,6 +26,11 @@ export const registrationSettings = z.object({
   verification: z.enum(["email", "admin", "automatic"]).default("automatic"),
   verification_token_ttl_hours: z.number().int().min(1).max(720).default(48),
   verification_cooldown_minutes: z.number().int().min(1).max(1440).default(15),
+  max_users: z.number().int().min(0).max(100000000).default(0),
+  max_accounts_per_ip: z.number().int().min(0).max(100000).default(0),
+  pending_ttl_hours: z.number().int().min(0).max(8760).default(0),
+  email_allow_domains: z.array(z.string().min(1).max(253).regex(/^(?:\*\.)?(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/)).max(1000).default([]),
+  email_deny_domains: z.array(z.string().min(1).max(253).regex(/^(?:\*\.)?(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/)).max(1000).default([]),
 });
 
 export const passwordResetSettings = z.object({
@@ -173,6 +178,11 @@ export const DEFAULT_SETTINGS: Settings = {
     verification: "automatic",
     verification_token_ttl_hours: 48,
     verification_cooldown_minutes: 15,
+    max_users: 0,
+    max_accounts_per_ip: 0,
+    pending_ttl_hours: 0,
+    email_allow_domains: [],
+    email_deny_domains: [],
   },
   password_reset: {
     enabled: true,

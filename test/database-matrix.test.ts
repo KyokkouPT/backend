@@ -9,6 +9,9 @@ import { DEFAULT_SETTINGS } from "@kyokkou/config";
 import { issueEmailVerification, verifyEmailToken } from "../src/lib/email-verification.js";
 import { setMailer } from "../src/lib/mailer.js";
 import { migration031 } from "../src/db/migrations/031_email_verification_purpose.js";
+import { migration032 } from "../src/db/migrations/032_registration_controls.js";
+import { assertRegistrationCapacity } from "../src/lib/registration-controls.js";
+import { randomBytes } from "node:crypto";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -24,6 +27,7 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await runMigrations(db, database.driver);
         expect(await runMigrations(db, database.driver)).toEqual([]);
         await migration031.up({ db, dialect: database.driver });
+        await migration032.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
         const settings = await db.selectFrom("site_settings").selectAll().orderBy("key").execute();
         await forceOwner(db, { username: "matrix-owner", password: "matrix-owner-pass", nodeEnv: "test" });
@@ -45,6 +49,18 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         const outcomes = await Promise.allSettled([verifyEmailToken(db, token), verifyEmailToken(db, token)]);
         expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
         expect((await db.selectFrom("users").select("email").where("id", "=", user.id).executeTakeFirstOrThrow()).email).toBe(target);
+        const template = await db.selectFrom("users").selectAll().where("id", "=", user.id).executeTakeFirstOrThrow();
+        const { id: _id, ...fields } = template;
+        const ipHash = randomBytes(32).toString("hex");
+        const quotaAttempts = await Promise.allSettled([0, 1].map((slot) => db.transaction().execute(async (trx) => {
+          await assertRegistrationCapacity(trx, { ...DEFAULT_SETTINGS.registration, max_accounts_per_ip: 1 }, ipHash);
+          const suffix = randomBytes(8).toString("hex");
+          await trx.insertInto("users").values({ ...fields, username: `quota-${suffix}-${String(slot)}`,
+            email: `${suffix}@example.invalid`, passkey: randomBytes(16).toString("hex"), registration_ip_hash: ipHash }).execute();
+        })));
+        expect(quotaAttempts.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+        const rejected = quotaAttempts.find((outcome) => outcome.status === "rejected");
+        expect(rejected?.status === "rejected" ? (rejected.reason as { code: string }).code : null).toBe("registration_ip_limit");
       } finally {
         setMailer(null);
         await db.destroy();

@@ -53,10 +53,11 @@ export async function issueEmailVerification(
   const expiresAt = now + settings.verification_token_ttl_hours * HOUR_MS;
 
   const issued = await db.transaction().execute(async (trx) => {
-    const current = await trx.selectFrom("users").select(["email", "status"]).where("id", "=", user.id).executeTakeFirst();
+    const current = await trx.selectFrom("users").select(["email", "status", "registration_expires_at"]).where("id", "=", user.id).executeTakeFirst();
     if (!current || (purpose === "registration" ? current.status !== "pending_email" || current.email !== user.email : current.status !== "active")) {
       throw new HttpProblem(400, "invalid_verification_request", "当前账号无法进行此邮箱验证");
     }
+    if (purpose === "registration" && current.registration_expires_at !== null && Number(current.registration_expires_at) <= now) return false;
     const claimed = await trx.updateTable("users")
       .set({ email_verification_requested_at: now })
       .where("id", "=", user.id).where("email", "=", current.email).where("status", "=", current.status)
@@ -138,12 +139,15 @@ export async function verifyEmailToken(db: Db, token: string): Promise<VerifyEma
     const userId = Number(row.user_id);
     const user = await trx
       .selectFrom("users")
-      .select(["id", "username", "email", "status"])
+      .select(["id", "username", "email", "status", "registration_expires_at"])
       .where("id", "=", userId)
       .executeTakeFirst();
     const expectedEmail = row.source_email ?? row.email;
     if (!user || user.email !== expectedEmail || (row.purpose === "email_change" ? user.status !== "active" : user.status !== "pending_email")) {
       throw new HttpProblem(400, "invalid_verification_token", "验证链接无效或已过期");
+    }
+    if (row.purpose === "registration" && user.registration_expires_at !== null && Number(user.registration_expires_at) <= now) {
+      throw new HttpProblem(400, "invalid_verification_token", "注册确认期限已过，请联系管理员");
     }
     const collision = await trx.selectFrom("users").select("id").where("email", "=", row.email).where("id", "!=", userId).executeTakeFirst();
     if (collision) throw new HttpProblem(409, "email_taken", "该邮箱已不可用，请重新申请");
@@ -166,7 +170,7 @@ export async function verifyEmailToken(db: Db, token: string): Promise<VerifyEma
       .execute();
 
     const changed = await trx.updateTable("users")
-      .set({ email: row.email, status: "active", email_verified_at: now })
+      .set({ email: row.email, status: "active", email_verified_at: now, registration_expires_at: null })
       .where("id", "=", userId).where("email", "=", expectedEmail).where("status", "=", user.status)
       .executeTakeFirst();
     if (Number(changed.numUpdatedRows) !== 1) throw new HttpProblem(400, "invalid_verification_token", "验证链接无效或已过期");

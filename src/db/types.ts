@@ -124,6 +124,8 @@ export interface UsersTable {
   email: string;
   email_verified_at: number | null;
   email_verification_requested_at: number | null;
+  registration_ip_hash: string | null;
+  registration_expires_at: number | null;
   password_hash: string;
   passkey: string;
   role: Role;
@@ -646,4 +648,5 @@ export interface Database {
   user_credits: UserCreditsTable;
   password_resets: PasswordResetsTable;
   email_verifications: EmailVerificationsTable;
+  registration_guard: { id: number; revision: number };
 }
