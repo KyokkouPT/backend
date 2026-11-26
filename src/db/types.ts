@@ -123,6 +123,7 @@ export interface UsersTable {
   username: string;
   email: string;
   email_verified_at: number | null;
+  email_verification_requested_at: number | null;
   password_hash: string;
   passkey: string;
   role: Role;
@@ -578,6 +579,8 @@ export interface EmailVerificationsTable {
   id: Generated<number>;
   user_id: number;
   email: string;
+  purpose: Generated<"registration" | "email_change">;
+  source_email: string | null;
   token_hash: string;
   expires_at: number;
   used_at: number | null;

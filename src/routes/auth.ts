@@ -64,6 +64,10 @@ function usernameOrThrow(raw: string, allowAdmin = false): string {
 export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
     const { db, config } = deps;
+    app.addHook("onSend", async (_request, reply, payload) => {
+      reply.header("cache-control", "private, no-store");
+      return payload;
+    });
     const cookieBase = cookieOptions(config.cookieSecure, SESSION_TTL_MS / 1000);
 
     /**
@@ -233,7 +237,7 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         await resendEmailVerification(db, config, settings.registration, body.identifier);
         return resendVerificationResponse.parse({
           ok: true,
-          message: "如果该账号需要邮箱验证，我们已重新发送验证邮件。",
+          message: "如果该账号需要邮箱验证且未处于冷却期，我们会发送验证邮件。",
         });
       },
     );

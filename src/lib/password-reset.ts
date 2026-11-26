@@ -196,6 +196,8 @@ export async function resetPasswordWithToken(
       .where("used_at", "is", null)
       .execute();
     await trx.deleteFrom("sessions").where("user_id", "=", userId).execute();
+    await trx.deleteFrom("email_verifications").where("user_id", "=", userId)
+      .where("purpose", "=", "email_change").execute();
     return true;
   });
 

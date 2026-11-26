@@ -91,6 +91,70 @@ afterAll(async () => {
 });
 
 describe("registration email verification", () => {
+  it("shares resend cooldown across username/email and preserves the initial link", async () => {
+    await setVerification("email");
+    await signup("cooldown-user", "cooldown-user@example.com");
+    const firstToken = extractToken(sent[0]?.text ?? "");
+    for (const identifier of ["cooldown-user", "cooldown-user@example.com"]) {
+      const pair = await csrfPair();
+      const response = await ctx.app.inject({ method: "POST", url: `${API_PREFIX}/auth/verify-email/resend`,
+        headers: { cookie: pair.cookie, "x-csrf-token": pair.token }, payload: { identifier } });
+      expect(response.statusCode).toBe(200);
+    }
+    expect(sent).toHaveLength(1);
+    const pair = await csrfPair();
+    const confirmed = await ctx.app.inject({ method: "POST", url: `${API_PREFIX}/auth/verify-email`,
+      headers: { cookie: pair.cookie, "x-csrf-token": pair.token }, payload: { token: firstToken } });
+    expect(confirmed.statusCode).toBe(200);
+  });
+
+  it("does not verify an address after the account email or status changes", async () => {
+    await setVerification("email");
+    for (const suffix of ["address", "status"]) {
+      const name = `binding-${suffix}`;
+      await signup(name, `${name}@example.com`);
+      const token = extractToken(sent.at(-1)?.text ?? "");
+      await ctx.db.updateTable("users").set(suffix === "address" ? { email: "other-binding@example.com" } : { status: "banned" })
+        .where("username", "=", name).execute();
+      const pair = await csrfPair();
+      const response = await ctx.app.inject({ method: "POST", url: `${API_PREFIX}/auth/verify-email`,
+        headers: { cookie: pair.cookie, "x-csrf-token": pair.token }, payload: { token } });
+      expect(response.statusCode).toBe(400);
+      const user = await ctx.db.selectFrom("users").select("email_verified_at").where("username", "=", name).executeTakeFirstOrThrow();
+      expect(user.email_verified_at).toBeNull();
+    }
+  });
+
+  it("preserves the original email and session until the changed address is confirmed", async () => {
+    await setVerification("automatic");
+    await signup("change-user", "original@example.com");
+    const user = await login(ctx.app, "change-user", "newbie-pass-123");
+    await setVerification("email");
+    const changed = await ctx.app.inject({ method: "PUT", url: `${API_PREFIX}/me/settings`,
+      headers: { cookie: user.cookieHeader, "x-csrf-token": user.csrfToken }, payload: { email: "changed@example.com" } });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json()).toMatchObject({ sessions_revoked: false, email_verification_required: true });
+    const current = await ctx.app.inject({ method: "GET", url: `${API_PREFIX}/me/settings`, headers: { cookie: user.cookieHeader } });
+    expect(current.json()).toMatchObject({ email: "original@example.com", pending_email: "changed@example.com" });
+    const token = extractToken(sent[0]?.text ?? "");
+    const pair = await csrfPair();
+    const confirmed = await ctx.app.inject({ method: "POST", url: `${API_PREFIX}/auth/verify-email`,
+      headers: { cookie: pair.cookie, "x-csrf-token": pair.token }, payload: { token } });
+    expect(confirmed.statusCode).toBe(200);
+    expect((await ctx.db.selectFrom("users").select("email").where("id", "=", user.userId).executeTakeFirstOrThrow()).email).toBe("changed@example.com");
+    expect(await ctx.db.selectFrom("sessions").select("id").where("user_id", "=", user.userId).execute()).toEqual([]);
+  });
+
+  it("does not change the old email on failed delivery or invalid password", async () => {
+    const user = await login(ctx.app, "change-user", "newbie-pass-123");
+    setMailer({ available: () => true, send: async () => false });
+    await ctx.db.updateTable("users").set({ email_verification_requested_at: null }).where("id", "=", user.userId).execute();
+    const request = (payload: object) => ctx.app.inject({ method: "PUT", url: `${API_PREFIX}/me/settings`,
+      headers: { cookie: user.cookieHeader, "x-csrf-token": user.csrfToken }, payload });
+    expect((await request({ email: "failed@example.com" })).statusCode).toBe(503);
+    expect((await request({ email: "failed@example.com", password: "new-password-123", current_password: "wrong" })).statusCode).toBe(401);
+    expect((await ctx.db.selectFrom("users").select("email").where("id", "=", user.userId).executeTakeFirstOrThrow()).email).toBe("changed@example.com");
+  });
   it("defaults to automatic: signup returns a session immediately", async () => {
     await setVerification("automatic");
     const res = await signup("auto-user", "auto-user@example.com");

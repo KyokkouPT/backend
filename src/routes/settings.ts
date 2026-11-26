@@ -63,12 +63,21 @@ const DEFAULT_PREFERENCES = {
 export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAsync {
   return async (app) => {
     const { db, config } = deps;
+    app.addHook("onSend", async (_request, reply, payload) => {
+      reply.header("cache-control", "private, no-store");
+      return payload;
+    });
 
     app.get(`${API_PREFIX}/me/settings`, async (request) => {
       const auth = requireAuth(request);
+      const pending = await db.selectFrom("email_verifications").select("email")
+        .where("user_id", "=", Number(auth.user.id)).where("purpose", "=", "email_change")
+        .where("source_email", "=", auth.user.email).where("used_at", "is", null).where("expires_at", ">", Date.now())
+        .orderBy("created_at", "desc").executeTakeFirst();
       return meSettingsResponse.parse({
         username: auth.user.username,
         email: auth.user.email,
+        pending_email: pending?.email ?? null,
         passkey: auth.user.passkey,
         role: auth.user.role,
         class_key: auth.class?.slug ?? auth.user.class_key,
@@ -98,6 +107,14 @@ export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPlug
 
       if (!body.email && !body.password) throw badRequest("nothing_to_update", "没有需要修改的内容");
 
+      // Validate credentials before sending mail or changing any account state.
+      if (body.password) {
+        if (!body.current_password) throw badRequest("current_password_required", "修改密码需要当前密码");
+        if (!(await verifyPassword(auth.user.password_hash, body.current_password))) {
+          throw new HttpProblem(401, "invalid_credentials", "当前密码不正确");
+        }
+      }
+
       let emailChanged = false;
       if (body.email) {
         const email = body.email.trim().toLowerCase();
@@ -110,31 +127,15 @@ export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPlug
         if (existing) throw conflict("email_taken", "邮箱已被使用");
         if (email !== auth.user.email) {
           const settings = await loadSettings(db);
-          if (settings.registration.verification === "email") {
-            // email 模式：改邮箱后必须重新验证，并停用当前会话。
-            await db
-              .updateTable("users")
-              .set({ email, email_verified_at: null, status: "pending_email" })
-              .where("id", "=", Number(auth.user.id))
-              .execute();
-            await issueEmailVerification(db, config, settings.registration, {
-              id: Number(auth.user.id),
-              username: auth.user.username,
-              email,
-            });
-            await deleteAllSessionsOfUser(db, Number(auth.user.id));
-            emailChanged = true;
-          } else {
-            await db.updateTable("users").set({ email }).where("id", "=", Number(auth.user.id)).execute();
-          }
+          // Account email changes always require confirmation, independently of signup mode.
+          await issueEmailVerification(db, config, settings.registration, {
+            id: Number(auth.user.id), username: auth.user.username, email,
+          }, "email_change");
+          emailChanged = true;
         }
       }
 
       if (body.password) {
-        if (!body.current_password) throw badRequest("current_password_required", "修改密码需要当前密码");
-        if (!(await verifyPassword(auth.user.password_hash, body.current_password))) {
-          throw new HttpProblem(401, "invalid_credentials", "当前密码不正确");
-        }
         await db
           .updateTable("users")
           .set({ password_hash: await hashPassword(body.password) })
@@ -142,10 +143,12 @@ export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPlug
           .execute();
         // 密码修改后旧 session 全部失效。
         await deleteAllSessionsOfUser(db, Number(auth.user.id));
+        await db.deleteFrom("email_verifications").where("user_id", "=", Number(auth.user.id))
+          .where("purpose", "=", "email_change").execute();
         return { ok: true, sessions_revoked: true };
       }
 
-      return { ok: true, sessions_revoked: emailChanged || Boolean(body.password) };
+      return { ok: true, sessions_revoked: false, email_verification_required: emailChanged };
     });
 
     app.post(`${API_PREFIX}/me/passkey/rotate`, async (request) => {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { API_PREFIX } from "@kyokkou/contracts";
 import { totpCode } from "../src/lib/totp.js";
+import { setMailer } from "../src/lib/mailer.js";
 import {
   createTestContext,
   login,
@@ -66,6 +67,8 @@ describe("account settings", () => {
   });
 
   it("updates email and preferences", async () => {
+    const previous = (await userRow("lightbringer")).email;
+    setMailer({ available: () => true, send: async () => true });
     const emailRes = await ctx.app.inject({
       method: "PUT",
       url: `${API_PREFIX}/me/settings`,
@@ -73,6 +76,9 @@ describe("account settings", () => {
       payload: { email: "lightbringer+new@example.com" },
     });
     expect(emailRes.statusCode).toBe(200);
+    expect(emailRes.json()).toMatchObject({ email_verification_required: true });
+    expect((await userRow("lightbringer")).email).toBe(previous);
+    setMailer(null);
 
     const pref = await ctx.app.inject({
       method: "PUT",
@@ -153,7 +159,7 @@ describe("staff moderation", () => {
     const body = summary.json() as { open_reports: number; anomalies: number; schema_version: number };
     expect(body.open_reports).toBeGreaterThanOrEqual(1);
     expect(body.anomalies).toBeGreaterThanOrEqual(1);
-    expect(body.schema_version).toBe(30);
+    expect(body.schema_version).toBe(31);
 
     const search = await ctx.app.inject({
       method: "GET",

@@ -25,6 +25,7 @@ export const registrationSettings = z.object({
   /** NexusPHP 语义：email=邮件验证；admin=待管理员审核；automatic=注册即生效。 */
   verification: z.enum(["email", "admin", "automatic"]).default("automatic"),
   verification_token_ttl_hours: z.number().int().min(1).max(720).default(48),
+  verification_cooldown_minutes: z.number().int().min(1).max(1440).default(15),
 });
 
 export const passwordResetSettings = z.object({
@@ -171,6 +172,7 @@ export const DEFAULT_SETTINGS: Settings = {
     invite_require_username: false,
     verification: "automatic",
     verification_token_ttl_hours: 48,
+    verification_cooldown_minutes: 15,
   },
   password_reset: {
     enabled: true,
