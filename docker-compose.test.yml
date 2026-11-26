@@ -64,6 +64,56 @@ services:
       - -lc
       - corepack enable && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build
 
+  mysql-test:
+    image: mysql:8.4
+    profiles: [matrix]
+    environment:
+      MYSQL_ROOT_PASSWORD: kyokkou-isolated-test
+      MYSQL_DATABASE: kyokkou_test
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pkyokkou-isolated-test"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  mariadb-test:
+    image: mariadb:11.4
+    profiles: [matrix]
+    environment:
+      MARIADB_ROOT_PASSWORD: kyokkou-isolated-test
+      MARIADB_DATABASE: kyokkou_test
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  postgres-test:
+    image: postgres:16
+    profiles: [matrix]
+    environment:
+      POSTGRES_PASSWORD: kyokkou-isolated-test
+      POSTGRES_DB: kyokkou_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kyokkou_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  backend-db-test:
+    extends:
+      service: backend-test
+    profiles: [matrix]
+    environment:
+      KP_DATABASE_MATRIX: "1"
+    depends_on:
+      mysql-test:
+        condition: service_healthy
+      mariadb-test:
+        condition: service_healthy
+      postgres-test:
+        condition: service_healthy
+
 volumes:
   backend_node_modules:
   pnpm_store:

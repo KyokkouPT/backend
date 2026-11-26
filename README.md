@@ -91,6 +91,10 @@ seed 开发账号（密码规则：未设置 `SEED_PASSWORD` 时随机生成，�
 
 ## 数据库与迁移
 
+四库测试在 Docker 内运行：`docker compose -f docker-compose.test.yml --profile matrix run --rm backend-db-test`。
+MySQL/MariaDB/PostgreSQL 为测试专用容器，无宿主数据库端口；SQLite 在测试 runner 内使用临时内存库。
+矩阵覆盖迁移重入、seed、隔离 owner 恢复和邮箱令牌并发消费；不读取开发 `.env` 或现有站点数据库。
+
 - 迁移在 `src/db/migrations/NNN_name.ts`，按 `version` 顺序执行，记录在 `schema_migrations`。
 - `DATABASE_DRIVER=mysql` 会在启动/迁移时自动探测服务端是 MySQL 还是 MariaDB；需要强制时用 `mariadb`。`pnpm db:check` 会显示实际识别的方言。
 - 当前：001_init 到 028_class_recovery_bands（011 魔力公式/浮点/零魔；012 调度租约与索引；013 DB 化 Tracker peers；014 用户名规则与颗粒化 user_edit 权限；015 管理组默认字段清理；016 魔力值商店/H&R 机会/头衔；017 邀请预注册邮箱；018 邀请预注册用户名；019 邀请码统一大写；020 Tracker 会话流量；021 站内信群发任务；022 考核/任务系统；023 考核自动发现；024 做种积分；025 运营设置权限；026 受限等级恢复规则；027 等级奖励只发一次；028 受限恢复分段）。
