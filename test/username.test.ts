@@ -121,6 +121,10 @@ describe("username migration", () => {
         .alterTable("users")
         .addColumn("email_verified_at", "bigint")
         .execute();
+      await db.schema
+        .alterTable("torrent_field_values")
+        .addColumn("value_number", "double precision")
+        .execute();
       await seedDatabase(db, { password: TEST_PASSWORD });
       await db.updateTable("users").set({ username: "Alice" }).where("username", "=", "lightbringer").execute();
       await db.updateTable("users").set({ username: "alice" }).where("username", "=", "root").execute();

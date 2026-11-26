@@ -291,6 +291,8 @@ export interface TorrentFieldValuesTable {
   torrent_id: number;
   field_key: string;
   value_text: string;
+  /** 仅 number 字段写入；布尔字段用 value_text 的 1/0。 */
+  value_number: number | null;
 }
 
 export interface TagsTable {

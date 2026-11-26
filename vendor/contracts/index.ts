@@ -167,7 +167,7 @@ export type SiteNav = z.infer<typeof siteNav>;
 
 /* ============================ 分区 / 字段 ============================ */
 
-export const sectionFieldType = z.enum(["text", "select", "multiselect", "number"]);
+export const sectionFieldType = z.enum(["text", "select", "multiselect", "number", "boolean"]);
 export type SectionFieldType = z.infer<typeof sectionFieldType>;
 
 export const sectionField = z.object({

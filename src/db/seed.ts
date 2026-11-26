@@ -607,6 +607,7 @@ export async function seedDatabase(db: Db, options: SeedOptions): Promise<SeedSu
         torrent_id: torrentId as number,
         field_key: key,
         value_text: value,
+        value_number: Number.isFinite(Number(value)) && value.trim() !== "" ? Number(value) : null,
       }));
       if (fieldValues.length > 0) {
         await db.insertInto("torrent_field_values").values(fieldValues).execute();

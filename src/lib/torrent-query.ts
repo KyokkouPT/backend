@@ -2,22 +2,40 @@ import { sql } from "kysely";
 import type { TorrentDetail, TorrentFile, TorrentSummary } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { toTorrentSummary } from "./serialize.js";
+import type { FieldFilter } from "./torrent-fields.js";
+import type { TorrentFilters, TorrentSort } from "./torrent-filters.js";
 
-export type TorrentSort = "added_desc" | "seeders_desc" | "size_desc" | "completed_desc";
+export type { TorrentFilters, TorrentSort } from "./torrent-filters.js";
 
-export type TorrentFilters = {
-  limit: number;
-  cursor?: number;
-  section?: string;
-  category?: string;
-  promo?: string;
-  uploader?: string;
-  q?: string;
-  sort: TorrentSort;
-  since?: number;
-  until?: number;
-  fields: [string, string][];
-};
+/**
+ * 把字段筛选翻译成 `exists (...)` 子查询。
+ *
+ * - text 字段：大小写不敏感的子串匹配；
+ * - select / boolean / number：精确或区间比较，保留索引。
+ *
+ * 不使用方言特定的 cast / concat；LIKE 的转义字符固定用 `!`，
+ * 因为它在 SQLite / MySQL / MariaDB / PostgreSQL 里都是普通单字符字面量。
+ */
+function fieldFilterPredicate(filter: FieldFilter): ReturnType<typeof sql<boolean>> {
+  if (filter.kind === "number") {
+    const conditions = [sql<boolean>`fv.field_key = ${filter.key}`];
+    if (filter.value !== undefined) conditions.push(sql<boolean>`fv.value_number = ${filter.value}`);
+    if (filter.min !== undefined) conditions.push(sql<boolean>`fv.value_number >= ${filter.min}`);
+    if (filter.max !== undefined) conditions.push(sql<boolean>`fv.value_number <= ${filter.max}`);
+    return sql<boolean>`exists (select 1 from torrent_field_values fv where fv.torrent_id = t.id and ${sql.join(conditions, sql` and `)})`;
+  }
+
+  const value =
+    filter.mode === "contains"
+      ? sql<boolean>`lower(fv.value_text) like lower(${likePattern(filter.value)}) escape '!'`
+      : sql<boolean>`fv.value_text = ${filter.value}`;
+  return sql<boolean>`exists (select 1 from torrent_field_values fv where fv.torrent_id = t.id and fv.field_key = ${filter.key} and ${value})`;
+}
+
+/** 把用户输入包成子串模式，并转义 LIKE 元字符。 */
+function likePattern(value: string): string {
+  return `%${value.replace(/[!%_]/g, (char) => `!${char}`)}%`;
+}
 
 type SummaryRow = {
   id: number;
@@ -129,10 +147,8 @@ export async function listTorrents(
   if (filters.since !== undefined) query = query.where("t.created_at", ">=", filters.since);
   if (filters.until !== undefined) query = query.where("t.created_at", "<=", filters.until);
 
-  for (const [key, value] of filters.fields) {
-    query = query.where(
-      sql<boolean>`exists (select 1 from torrent_field_values fv where fv.torrent_id = t.id and fv.field_key = ${key} and fv.value_text = ${value})`,
-    );
+  for (const filter of filters.fields) {
+    query = query.where(fieldFilterPredicate(filter));
   }
 
   // cursor 只在 added_desc 下有效；其它排序返回单页，不复用 cursor。

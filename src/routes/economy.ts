@@ -23,10 +23,9 @@ import { signDownHash } from "../lib/downhash.js";
 import { performExchange, parseParams, toExchangeItemView } from "../lib/exchange.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
-import { listTorrents, type TorrentSort } from "../lib/torrent-query.js";
+import { listTorrents } from "../lib/torrent-query.js";
+import { loadFieldDefinitions, parseListQuery } from "../lib/torrent-filters.js";
 import { parseOrThrow } from "../lib/validate.js";
-
-const SORTS = new Set<TorrentSort>(["added_desc", "seeders_desc", "size_desc", "completed_desc"]);
 
 function toLedgerEntry(row: {
   id: number;
@@ -92,41 +91,6 @@ function escapeXml(value: string): string {
         return "&quot;";
     }
   });
-}
-
-const RSS_SORT = new Set<string>(["added_desc", "seeders_desc", "size_desc", "completed_desc"]);
-
-function buildRssFilters(query: Record<string, unknown>) {
-  const text = (key: string): string | undefined =>
-    typeof query[key] === "string" && (query[key] as string).length > 0
-      ? (query[key] as string)
-      : undefined;
-  const numbers = (key: string): number | undefined => {
-    const raw = text(key);
-    if (!raw) return undefined;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  };
-
-  const sortText = text("sort") ?? "added_desc";
-  const fields: [string, string][] = [];
-  for (const [key, value] of Object.entries(query)) {
-    if (key.startsWith("field.") && typeof value === "string" && value.length > 0) {
-      fields.push([key.slice("field.".length), value]);
-    }
-  }
-
-  return {
-    limit: Math.min(Math.max(numbers("limit") ?? 30, 1), 100),
-    sort: (RSS_SORT.has(sortText) ? sortText : "added_desc") as TorrentSort,
-    fields,
-    ...(text("section") ? { section: text("section") } : {}),
-    ...(text("cat") ?? text("category") ? { category: text("cat") ?? text("category") } : {}),
-    ...(text("promo") ? { promo: text("promo") } : {}),
-    ...(text("q") ? { q: text("q") } : {}),
-    ...(numbers("since") !== undefined ? { since: numbers("since") } : {}),
-    ...(numbers("until") !== undefined ? { until: numbers("until") } : {}),
-  };
 }
 
 export function economyRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAsync {
@@ -402,7 +366,14 @@ export function economyRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       await assertDownloadRulesAccepted(db, Number(user.id));
 
       const settings = await loadSettings(db);
-      const filters = buildRssFilters(query);
+      // 与浏览页共用同一份解析，保证「RSS 使用与浏览页一致的筛选条件」。
+      const sectionSlug = typeof query.section === "string" && query.section.length > 0 ? query.section : undefined;
+      const fieldDefs = await loadFieldDefinitions(db, sectionSlug);
+      const filters = parseListQuery(query, fieldDefs, {
+        defaultLimit: 30,
+        maxLimit: 100,
+        allowCatAlias: true,
+      });
       const result = await listTorrents(db, filters, Number(user.id));
 
       const items = result.items

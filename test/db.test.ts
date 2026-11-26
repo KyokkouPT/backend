@@ -67,6 +67,7 @@ describe("migrations", () => {
         { version: 37, name: "account_inactivity" },
         { version: 38, name: "lifecycle_mail" },
         { version: 39, name: "account_anonymization" },
+        { version: 40, name: "torrent_field_numbers" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

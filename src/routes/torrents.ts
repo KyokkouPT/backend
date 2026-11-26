@@ -20,53 +20,13 @@ import { assertDownloadRulesAccepted } from "../lib/download-rules.js";
 import { HttpProblem, badRequest, conflict, notFound, unauthorized } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { parseOrThrow } from "../lib/validate.js";
-import { listTorrents, loadTorrentDetail, type TorrentFilters, type TorrentSort } from "../lib/torrent-query.js";
+import { listTorrents, loadTorrentDetail } from "../lib/torrent-query.js";
+import { loadFieldDefinitions, parseListQuery } from "../lib/torrent-filters.js";
+import { isFilledFieldValue, normalizeFieldValue } from "../lib/torrent-fields.js";
 import { numberCount } from "../lib/serialize.js";
 
 const MAX_TORRENT_BYTES = 5 * 1024 * 1024;
 const PROMO_VALUES = new Set(["free", "2x", "50", "30", "none"]);
-const SORTS = new Set<TorrentSort>(["added_desc", "seeders_desc", "size_desc", "completed_desc"]);
-
-function firstString(value: unknown): string | undefined {
-  if (typeof value === "string" && value.length > 0) return value;
-  if (Array.isArray(value) && typeof value[0] === "string" && value[0].length > 0) return value[0];
-  return undefined;
-}
-
-function firstNumber(value: unknown): number | undefined {
-  const text = firstString(value);
-  if (text === undefined) return undefined;
-  const parsed = Number(text);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function parseListQuery(query: Record<string, unknown>): TorrentFilters {
-  const sortText = firstString(query.sort) ?? "added_desc";
-  const sort: TorrentSort = SORTS.has(sortText as TorrentSort) ? (sortText as TorrentSort) : "added_desc";
-  const limit = Math.min(50, Math.max(1, firstNumber(query.limit) ?? 20));
-
-  const fields: [string, string][] = [];
-  for (const [key, raw] of Object.entries(query)) {
-    if (!key.startsWith("field.")) continue;
-    const fieldKey = key.slice("field.".length);
-    const value = firstString(raw);
-    if (fieldKey.length > 0 && value !== undefined) fields.push([fieldKey, value]);
-  }
-
-  return {
-    limit,
-    sort,
-    fields,
-    ...(firstNumber(query.cursor) !== undefined ? { cursor: firstNumber(query.cursor) } : {}),
-    ...(firstString(query.section) ? { section: firstString(query.section) } : {}),
-    ...(firstString(query.category) ? { category: firstString(query.category) } : {}),
-    ...(firstString(query.promo) ? { promo: firstString(query.promo) } : {}),
-    ...(firstString(query.uploader) ? { uploader: firstString(query.uploader) } : {}),
-    ...(firstString(query.q) ? { q: firstString(query.q) } : {}),
-    ...(firstNumber(query.since) !== undefined ? { since: firstNumber(query.since) } : {}),
-    ...(firstNumber(query.until) !== undefined ? { until: firstNumber(query.until) } : {}),
-  };
-}
 
 async function ensureTagIds(db: Db, names: string[]): Promise<number[]> {
   const ids: number[] = [];
@@ -95,7 +55,10 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
     const { db, config } = deps;
 
     app.get(`${API_PREFIX}/torrents`, async (request) => {
-      const filters = parseListQuery(request.query as Record<string, unknown>);
+      const query = request.query as Record<string, unknown>;
+      const section = typeof query.section === "string" && query.section.length > 0 ? query.section : undefined;
+      const fieldDefs = await loadFieldDefinitions(db, section);
+      const filters = parseListQuery(query, fieldDefs, { defaultLimit: 20, maxLimit: 50 });
       const viewerId = request.auth ? Number(request.auth.user.id) : null;
       const result = await listTorrents(db, filters, viewerId);
       return torrentListResponse.parse({ items: result.items, next_cursor: result.nextCursor });
@@ -212,12 +175,25 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       }
 
       for (const def of fieldDefs.filter((item) => item.required)) {
-        const value = meta[def.key];
-        if (value === undefined || value === "") {
+        if (!isFilledFieldValue(def, meta[def.key])) {
           throw new HttpProblem(400, "field_required", `请填写「${def.label}」`, [
             { path: `meta.${def.key}`, message: "必填字段" },
           ]);
         }
+      }
+
+      // 按字段类型规范化：布尔存 1/0，数字同时写 value_number；无法识别则报错。
+      const normalizedFields = new Map<string, { text: string; number: number | null }>();
+      for (const def of fieldDefs) {
+        const raw = meta[def.key];
+        if (raw === undefined || raw === "") continue;
+        const normalized = normalizeFieldValue(def, raw);
+        if (normalized === null) {
+          throw new HttpProblem(400, "field_invalid", `「${def.label}」的取值不合法`, [
+            { path: `meta.${def.key}`, message: "字段值不合法" },
+          ]);
+        }
+        normalizedFields.set(def.key, normalized);
       }
 
       const promo = fields.promo && PROMO_VALUES.has(fields.promo) ? fields.promo : "none";
@@ -280,14 +256,12 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
           .execute();
       }
 
-      const fieldKeys = new Set(fieldDefs.map((def) => def.key));
-      const fieldValues = Object.entries(meta)
-        .filter(([key]) => fieldKeys.has(key))
-        .map(([key, value]) => ({
-          torrent_id: torrentId,
-          field_key: key,
-          value_text: String(value).slice(0, 255),
-        }));
+      const fieldValues = [...normalizedFields.entries()].map(([key, value]) => ({
+        torrent_id: torrentId,
+        field_key: key,
+        value_text: value.text.slice(0, 255),
+        value_number: value.number,
+      }));
       if (fieldValues.length > 0) {
         await db.insertInto("torrent_field_values").values(fieldValues).execute();
       }

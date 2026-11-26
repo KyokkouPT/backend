@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import { migration037 } from "../src/db/migrations/037_account_inactivity.js";
 import { migration038 } from "../src/db/migrations/038_lifecycle_mail.js";
 import { migration039 } from "../src/db/migrations/039_account_anonymization.js";
+import { migration040 } from "../src/db/migrations/040_torrent_field_numbers.js";
 import { getAccountErasureSettings, previewAccountErasure, saveAccountErasureSettings, runAccountErasure } from "../src/lib/account-erasure.js";
 import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
@@ -49,6 +50,8 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration038.up({ db, dialect: database.driver });
         await migration039.up({ db, dialect: database.driver });
         await migration039.up({ db, dialect: database.driver });
+        await migration040.up({ db, dialect: database.driver });
+        await migration040.up({ db, dialect: database.driver });
         await migration038.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
