@@ -135,6 +135,7 @@ export const SETTING_KEYS = [
   "registration",
   "password_reset",
   "login_security",
+  "account_lifecycle",
   "tracker",
   "economy",
   "review",
@@ -150,6 +151,7 @@ export const settingsSchema = z.object({
   registration: registrationSettings,
   password_reset: passwordResetSettings,
   login_security: loginSecuritySettings.default(DEFAULT_LOGIN_SECURITY),
+  account_lifecycle: z.object({ parking_enabled: z.boolean() }).default({ parking_enabled: false }),
   tracker: trackerSettings,
   economy: economySettings,
   review: reviewSettings,
@@ -174,6 +176,7 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
   login_security: DEFAULT_LOGIN_SECURITY,
+  account_lifecycle: { parking_enabled: false },
   site: {
     name: "KyokkouPT",
     tagline: "通用、可配置、可自部署的私有种子站引擎",

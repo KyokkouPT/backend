@@ -312,3 +312,7 @@ Phase 1 → 目录与上传审核 → Tracker/H&R/经济 → 社区 → 2FA/设�
 ## 许可证
 
 GPL-3.0-or-later（GNU General Public License 第 3 版或更新版本）。完整文本见 [LICENSE](LICENSE)。
+
+### 账号停放
+
+后台 /staff/account-lifecycle 使用 staff.settings 权限启用 account_lifecycle.parking_enabled（默认关闭）。用户在 /me/settings 登记或解除停放；关闭策略后仍可解除，重复或并发申请不重复记录状态变更。停放不改变账号状态、权限、H&R、考核或账本；本纵切没有自动停用或销毁任务。API：GET /api/v1/me/lifecycle、PUT /api/v1/me/lifecycle/parking，写接口校验 CSRF；读取及响应禁止缓存。

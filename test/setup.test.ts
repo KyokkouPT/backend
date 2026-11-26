@@ -60,7 +60,7 @@ describe("setup wizard", () => {
     expect(sections).toHaveLength(6);
 
     const settings = await ctx.db.selectFrom("site_settings").selectAll().execute();
-    expect(settings.map((row) => row.key).sort()).toEqual(["login_security", "registration", "site"]);
+    expect(settings.map((row) => row.key).sort()).toEqual(["account_lifecycle", "login_security", "registration", "site"]);
   });
 
   it("rejects a second install and lets the new admin log in", async () => {

@@ -474,6 +474,7 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
       await db.transaction().execute(async (trx) => {
         await trx.deleteFrom("sessions").where("user_id", "=", id).execute();
         await trx.deleteFrom("user_preferences").where("user_id", "=", id).execute();
+        await trx.deleteFrom("account_lifecycle").where("user_id", "=", id).execute();
         await trx.deleteFrom("twofa_recovery_codes").where("user_id", "=", id).execute();
         await trx.deleteFrom("notifications").where("user_id", "=", id).execute();
         await trx.deleteFrom("users").where("id", "=", id).execute();

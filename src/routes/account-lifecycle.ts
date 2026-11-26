@@ -1,0 +1,39 @@
+import type { FastifyPluginAsync } from "fastify";
+import { API_PREFIX, PERMISSIONS, accountLifecycleSettings, accountParkingBody, accountParkingResponse } from "@kyokkou/contracts";
+import type { AppConfig } from "../config.js";
+import type { Db } from "../db/db.js";
+import { assertCsrf, requireAuth } from "../auth/csrf.js";
+import { accountParkingState, setAccountParking } from "../lib/account-lifecycle.js";
+import { HttpProblem } from "../lib/problem.js";
+import { parseOrThrow } from "../lib/validate.js";
+import { loadSettings } from "../lib/settings.js";
+
+export function accountLifecycleRoutes({ db, config }: { db: Db; config: AppConfig }): FastifyPluginAsync {
+  return async (app) => {
+    app.addHook("onSend", async (_request, reply, payload) => { reply.header("cache-control", "private, no-store"); return payload; });
+    app.get(`${API_PREFIX}/me/lifecycle`, async (request) => {
+      const auth = requireAuth(request);
+      return accountParkingResponse.parse(await accountParkingState(db, Number(auth.user.id)));
+    });
+    app.put(`${API_PREFIX}/me/lifecycle/parking`, async (request) => {
+      const auth = requireAuth(request); assertCsrf(request, auth.session);
+      const body = parseOrThrow(accountParkingBody, request.body ?? {});
+      return accountParkingResponse.parse(await setAccountParking(db, config, Number(auth.user.id), body.parked, request.ip));
+    });
+    app.get(`${API_PREFIX}/staff/account-lifecycle`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      return { settings: (await loadSettings(db)).account_lifecycle };
+    });
+    app.put(`${API_PREFIX}/staff/account-lifecycle`, async (request) => {
+      const auth = requireAuth(request); assertCsrf(request, auth.session);
+      if (!auth.permissions.includes(PERMISSIONS.staffSettings)) throw new HttpProblem(403, "forbidden", "没有站点设置权限");
+      const settings = parseOrThrow(accountLifecycleSettings, request.body ?? {});
+      await db.transaction().execute(async (trx) => {
+        await trx.updateTable("site_settings").set({ value_json: JSON.stringify(settings), updated_at: Date.now() }).where("key", "=", "account_lifecycle").execute();
+        await trx.insertInto("audit_logs").values({ actor_id: Number(auth.user.id), action: "account_lifecycle.update", target_type: "settings", target_id: "account_lifecycle", detail_json: JSON.stringify(settings), ip: request.ip, created_at: Date.now() }).execute();
+      });
+      return { settings };
+    });
+  };
+}

@@ -160,6 +160,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
           ...(options.staffPermissions.includes(PERMISSIONS.staffSettings)
             ? [
                 { key: "staff-settings", href: "/staff/settings", label: "站点设置", icon: "settings" },
+                { key: "staff-account-lifecycle", href: "/staff/account-lifecycle", label: "账号生命周期", icon: "users" },
                 { key: "staff-download-rules", href: "/staff/download-rules", label: "下载规则", icon: "scroll-text" },
                 { key: "staff-sections", href: "/staff/sections", label: "分区", icon: "layers" },
               ]

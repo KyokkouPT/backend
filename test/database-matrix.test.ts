@@ -17,6 +17,8 @@ import { migration033 } from "../src/db/migrations/033_download_rules.js";
 import { migration034 } from "../src/db/migrations/034_login_security.js";
 import { guardedLogin, loginIdentifierHash } from "../src/lib/login-security.js";
 import { HttpProblem } from "../src/lib/problem.js";
+import { migration035 } from "../src/db/migrations/035_account_parking.js";
+import { setAccountParking } from "../src/lib/account-lifecycle.js";
 
 const databases: { driver: DatabaseDriver; url: string }[] = [
   { driver: "mysql", url: "mysql://root:kyokkou-isolated-test@mysql-test:3306/kyokkou_test" },
@@ -35,6 +37,7 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration032.up({ db, dialect: database.driver });
         await migration033.up({ db, dialect: database.driver });
         await migration034.up({ db, dialect: database.driver });
+        await migration035.up({ db, dialect: database.driver });
         await seedDatabase(db, { password: "matrix-password-123" });
         const settings = await db.selectFrom("site_settings").selectAll().orderBy("key").execute();
         await forceOwner(db, { username: "matrix-owner", password: "matrix-owner-pass", nodeEnv: "test" });
@@ -86,6 +89,13 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
           async () => { throw new HttpProblem(401, "invalid_credentials", "invalid credentials"); })));
         expect(attempts.filter((attempt) => !attempt.ok && attempt.error.status === 401)).toHaveLength(2);
         expect(attempts.filter((attempt) => !attempt.ok && attempt.error.status === 429)).toHaveLength(4);
+        await db.updateTable("site_settings").set({ value_json: JSON.stringify({ parking_enabled: true }) }).where("key", "=", "account_lifecycle").execute();
+        await setAccountParking(db, loginConfig, Number(user.id), false);
+        const parking = await Promise.all(Array.from({ length: 3 }, () => setAccountParking(db, loginConfig, Number(user.id), true)));
+        expect(parking.every((state) => state.parked_at !== null)).toBe(true);
+        expect(new Set(parking.map((state) => state.parked_at)).size).toBe(1);
+        await db.updateTable("site_settings").set({ value_json: JSON.stringify({ parking_enabled: false }) }).where("key", "=", "account_lifecycle").execute();
+        expect((await setAccountParking(db, loginConfig, Number(user.id), false)).parked_at).toBeNull();
       } finally {
         setMailer(null);
         await db.destroy();
