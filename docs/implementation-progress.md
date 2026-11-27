@@ -304,3 +304,25 @@
 - 隔离 QA（新库 `qa-d1.db`，原生 31121/31122，原站 31001/31002 未触碰）：ego-browser 验证列表 8 条、分区筛选 4 条并刷新保持、编辑页 3 个字段与 5 个分类、改促销保存后提示「流量计算立即生效」且刷新持久化、分区字段编辑器新增 boolean 字段 `remux` 并保存持久化、该字段在种子编辑页渲染为「未设置/是/否」、设为「是」后浏览页出现布尔筛选且筛选命中 1 条、普通用户访问返回 404、390px 无横向溢出。
 - 截图：`_screenshots/d1-torrents-list.png`、`d1-torrent-edit.png`、`d1-torrent-saved.png`、`d1-section-fields.png`、`d1-section-fields-saved.png`、`d1-browse-bool-filter.png`、`d1-torrents-mobile.png`、`d1-torrent-edit-mobile.png`、`d1-forbidden.png`。**当前模型不支持读图，截图未做视觉复核**；布局结论来自 DOM 度量与快照，需人工或具备图片能力的模型补看。
 - 未做（留给 D2/D3）：促销到期自动转换、随机促销、全站促销、大种子自动促销、自动热门、置顶、匿名发布、种子删除/恢复、批量操作。
+
+## D2 促销体系（2026-11-28）
+
+- 提交：backend `b8d0541` + `0ae51b5` / frontend `2f5d156`。
+- 迁移041新增 `promo_policy` 单行策略表（默认全关）、`torrents.promo_ends_at`、`torrents.promo_source` 与到期索引。
+- `src/lib/promo.ts` 是唯一的促销计算来源：
+  - `downloadFactorOf` / `uploadFactorOf` 取代 `tracker/persist.ts` 里写死的三元表达式；
+  - `resolveEffectivePromo` 按 `stack_mode` 合并多来源促销：`best`（默认，取最优惠）、`stack`（下载取最优、上传取最大，free 优先）、`site_override`（全站覆盖单种，自动规则仍参与）；
+  - `rollRandomPromo` 只在上传时抽一次并写库，不在每次 announce 重掷，避免促销「刷新一次就变」。
+- **展示与结算共用同一函数**：浏览页/详情/RSS 通过 `promoResolverFrom(policy)` 得到 `effective_promo`，Tracker 结算用 `effectivePromoFor`，两者都来自 `resolveEffectivePromo`。这解决了「页面显示免费、结算却扣流量」的风险。
+  - `torrentSummary` 新增 `effective_promo`（含 `promo`/`source`/`candidates`）；`promo` 仍是单种设置原值，不被全站促销写回。
+- 到期自动转换 `src/lib/promo-expiry.ts`：`runPromoExpiry` 由调度器每 5 分钟批量处理（每批 200 条），按策略 `expire_promo` 转换，清空到期时间并写 `promo.expire` 审计（记录前后值）；策略未配置转换时只清空到期时间。
+- `GET/PUT /api/v1/staff/promo-policy`：`staff.settings` 权限 + CSRF + `revision` 乐观锁（冲突 409）；全站促销结束时间必须是未来。
+- 上传时若单种促销为 `none` 且策略启用随机促销，按命中率抽取一次写入 `promo`；`promo_source` 标记来源。
+- 站务种子编辑支持 `promo_ends_at`（必须晚于当前时间），改促销时 `promo_source` 归为 `torrent`。
+- 测试：`test/promo.test.ts` 22 项，覆盖系数、三种叠加模式、全站到期失效、大种子自动促销、随机抽取命中/未命中、策略默认值与乐观锁、接口权限/CSRF/409/过去时间拒绝、浏览展示与结算一致、到期转换与审计、未配置转换时只清空。
+- Docker 后端 typecheck、44 文件 306 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-d2.db`，原生 31131/31132，原站未触碰）：ego-browser 验证默认全关、启用全站 free 后 8 条种子全部显示 FREE 且 title 标「来自全站活动」、API 确认 `promo:"none"` 但 `effective:"free"`（来源 site）、切 `stack` 模式保存成功、关闭后恢复混合原值、到期转换策略设为 50、种子编辑页可设到期时间且 payload 正确落库、390px 无横向溢出。
+- 到期转换的真实执行在隔离库用 `runPromoExpiry` 跑了一次：`free` → `50`，`promo_source` 变 `auto`，审计 `{"before":"free","after":"50","converted":true}`。
+- 截图：`_screenshots/d2-promo-default.png`、`d2-promo-site-free.png`、`d2-browse-site-free.png`、`d2-promo-stack.png`、`d2-torrent-edit-promo.png`、`d2-torrent-promo-ends.png`、`d2-promo-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 工具踩坑：ego-browser 的 `page.fill()` 对 `datetime-local` 不会触发 React 的 onChange，导致按钮仍显示「没有变更」。改用原生 value setter + `input`/`change` 事件后正常。这是测试工具限制，不是应用缺陷。
+- 未做（留给 D3）：置顶（一级/二级 + 背景色）、自动热门、匿名发布、移动分区批量操作、种子删除/恢复。
