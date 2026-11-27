@@ -284,3 +284,23 @@
 - ego-browser 验收：字段控件按类型渲染（select×4、number×2、text×1）；布尔是/否 2条/1条；数字下限、上限、区间均正确；文本子串 `计算机` 命中1条；空结果有空状态；刷新、分享链接、前进/后退、两页「加载更多」（20→40→46 条）全部复原；切分区清空 topic；RSS 与浏览页条目集合完全一致；390px 文档宽度390px、无横向溢出。
 - 截图：`_screenshots/c2-filters-types.png`、`c2-filters-empty.png`、`c2-pagination.png`、`c2-rss-consistent.png`、`c2-filters-mobile.png`。**本轮 Agent 所用模型不支持读取图片，截图未做视觉复核**；布局结论来自 DOM 度量（`scrollWidth`/`innerWidth`）与页面快照，视觉验收仍需人工或具备图片能力的模型补看。
 - 未做：分区字段的编辑界面与 API 仍不存在（`updateSectionBody` 无 `fields`，staff 分区页只能改名称/顺序/审核模式/章程），因此 number/boolean 字段目前只能通过 seed、安装向导或直接改配置产生；这属于 CFG-7 的既有缺口，建议在 D/E 阶段补。multiselect 因 `(torrent_id, field_key)` 唯一约束只能存单值，按精确匹配处理。
+
+## D1 站务种子管理与分区字段编辑（2026-11-27）
+
+- 提交：backend `dabdc2b` / frontend `547f00f`。
+- 补掉两个挡在 D 阶段前面的缺口：站务没有种子写入口；运营者无法编辑分区字段（docs/16 CFG-7，C 阶段遗留）。
+- 新增 `src/routes/staff-torrents.ts`：
+  - `GET /api/v1/staff/torrents` 列表（q/section/status/promo/uploader 筛选、游标分页、total）；
+  - `GET /api/v1/staff/torrents/:id` 详情（含标签、meta、当前分区字段定义）；
+  - `PATCH /api/v1/staff/torrents/:id` 修改种子；
+  - `GET /api/v1/staff/torrents/promo-options` 促销取值。
+- 权限分两级：内容类改动（name/description/tags/meta/promo/zero_bonus）需 `staff.review`；结构类（section/category）额外需 `staff.settings`。换分区会改变浏览归类、字段定义与分区策略，因此更严。
+- 改促销是**真实生效**的：`tracker/persist.ts` 的 uploadFactor/downloadFactor 读 `torrents.promo`，所以保存后对后续 announce 立即生效；接口返回 `affects_traffic`，前端提示这一点。未改动倍率计算逻辑本身（留给 D2）。
+- `PUT /staff/sections/:slug` 支持 `fields` 整体替换：key 唯一、选项型字段必须有选项、最多 40 个；返回 `orphaned_fields` 说明被删但仍有历史数据的字段。`GET /staff/sections` 现在返回 `fields`。
+- 字段值改动按类型规范化（布尔存 1/0、数字同时写 value_number），并与 `meta_json` 同事务先删后插，避免被移除字段残留。
+- 测试：`test/staff-torrents.test.ts` 19 项，覆盖列表筛选/分页、内容类改动与审计、重复提交无变更、标签去重与上限、分类归属校验、换分区联动、CSRF、只读账号（`staff.review` 无 `staff.settings`）只能改内容不能改分区、字段值类型校验与清除、分区字段编辑的重复 key/缺选项/权限。
+  - 注意：测试里临时建的等级必须带 `staff.available`，否则 `gateStaffPermissions` 会忽略全部 `staff.*`（踩过一次）。
+- Docker 后端 typecheck、43 文件 284 测试（含 SQLite/MySQL/MariaDB/PostgreSQL 矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-d1.db`，原生 31121/31122，原站 31001/31002 未触碰）：ego-browser 验证列表 8 条、分区筛选 4 条并刷新保持、编辑页 3 个字段与 5 个分类、改促销保存后提示「流量计算立即生效」且刷新持久化、分区字段编辑器新增 boolean 字段 `remux` 并保存持久化、该字段在种子编辑页渲染为「未设置/是/否」、设为「是」后浏览页出现布尔筛选且筛选命中 1 条、普通用户访问返回 404、390px 无横向溢出。
+- 截图：`_screenshots/d1-torrents-list.png`、`d1-torrent-edit.png`、`d1-torrent-saved.png`、`d1-section-fields.png`、`d1-section-fields-saved.png`、`d1-browse-bool-filter.png`、`d1-torrents-mobile.png`、`d1-torrent-edit-mobile.png`、`d1-forbidden.png`。**当前模型不支持读图，截图未做视觉复核**；布局结论来自 DOM 度量与快照，需人工或具备图片能力的模型补看。
+- 未做（留给 D2/D3）：促销到期自动转换、随机促销、全站促销、大种子自动促销、自动热门、置顶、匿名发布、种子删除/恢复、批量操作。
