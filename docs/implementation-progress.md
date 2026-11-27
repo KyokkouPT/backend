@@ -265,3 +265,22 @@
 - Docker后端 typecheck、41文件252测试、build及SQLite/MySQL/MariaDB/PostgreSQL迁移重入和并发匿名化通过；前端 typecheck/build通过。契约SHA256一致。
 - ego-browser隔离站31103/31104验收：预览、启用、通知期、开放申诉阻塞、解除后重新通知、加速到期匿名化、390px移动布局全部通过。截图 `_screenshots/b2-erasure-preview.png`、`b2-erasure-notified.png`、`b2-erasure-blocked.png`、`b2-erasure-completed.png`、`b2-erasure-mobile.png` 已逐张查看，移动端文档宽度390px。
 - QA专用账号已匿名化为 `anon_...`，策略已关闭，原站31001/31002未迁移。时间加速仅修改隔离QA样本，业务状态变化执行真实函数。自动匿名化仍默认关闭。
+
+## C2 分区字段类型筛选与 URL/RSS 一致性（2026-11-27）
+
+- 提交：backend `2df59bb` / frontend `9be6ef7`。C1 下载规则版本确认此前已完成（backend d8511e2 / frontend eee48e9）。
+- 契约字段类型新增 `boolean`。迁移040给 `torrent_field_values` 增加可空 `value_number` 与索引，按 `sections.config_json` 判定字段类型后在应用层回填，不使用方言 cast；加列与建索引可重入，SQLite/MySQL/MariaDB/PostgreSQL 迁移重入均通过。
+- 筛选语义（`src/lib/torrent-fields.ts`，浏览与 RSS 共用 `src/lib/torrent-filters.ts`）：
+  - text → 大小写不敏感子串，LIKE 元字符用 `!` 转义（该字符在四种数据库中都是普通单字符字面量）；
+  - select / multiselect → 精确匹配；
+  - boolean → 接受 true/false、1/0、yes/no，统一存 `1`/`0`；
+  - number → `field.<key>` 精确值，`field.<key>.min` / `.max` 为闭区间，比较走 `value_number`。
+- 未知字段、未标记 filterable 的字段、不属于当前分区的字段一律忽略（RSS 订阅可能长期保留旧参数，直接 400 会让订阅整体失效）；浏览页对残留字段显示提示。上传按类型规范化，非法值返回 `field_invalid`。
+- RSS 删除自建参数解析，改走与浏览页同一份解析器（含 `cat` 别名与 uploader），并新增 `test/torrent-field-filters.test.ts` 13 项覆盖四种类型、忽略规则、组合交集、RSS 条目集合一致与分页。
+- 前端以 URL 为筛选唯一真相：改筛选即 `router.push`，刷新、分享、前进/后退都能复原；「加载更多」把游标链写入 URL（`cursor=a&cursor=b`），服务端按链逐页取回合并；切换分区自动清理不适用的分类与字段。控件按类型渲染：选项下拉、布尔下拉、数字最小/最大、文本输入（文本与数字用草稿 + 失焦/回车提交，避免逐字符请求）。
+- 修复两处实现缺陷：文本字段最初写成大小写不敏感精确比较，与文档语义不符，已改为子串；数字区间两个输入框先后提交会互相覆盖，已改为一次提交合并 patch。
+- Docker 验证：后端 typecheck、42 文件 265 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA：新建 `backend/data/qa-c2-20261127.db`（迁移至40并 seed），原生进程后端31111 / 前端31112；未触碰原站31001/31002与旧QA库。QA 给 movie 分区补 `year`(number) 与 `remux`(boolean) 字段，用真实上传与审核接口建 3 条样本；分页验收另在隔离库直接插入 25 条 approved fixture（仅数据准备，未改业务状态）。
+- ego-browser 验收：字段控件按类型渲染（select×4、number×2、text×1）；布尔是/否 2条/1条；数字下限、上限、区间均正确；文本子串 `计算机` 命中1条；空结果有空状态；刷新、分享链接、前进/后退、两页「加载更多」（20→40→46 条）全部复原；切分区清空 topic；RSS 与浏览页条目集合完全一致；390px 文档宽度390px、无横向溢出。
+- 截图：`_screenshots/c2-filters-types.png`、`c2-filters-empty.png`、`c2-pagination.png`、`c2-rss-consistent.png`、`c2-filters-mobile.png`。**本轮 Agent 所用模型不支持读取图片，截图未做视觉复核**；布局结论来自 DOM 度量（`scrollWidth`/`innerWidth`）与页面快照，视觉验收仍需人工或具备图片能力的模型补看。
+- 未做：分区字段的编辑界面与 API 仍不存在（`updateSectionBody` 无 `fields`，staff 分区页只能改名称/顺序/审核模式/章程），因此 number/boolean 字段目前只能通过 seed、安装向导或直接改配置产生；这属于 CFG-7 的既有缺口，建议在 D/E 阶段补。multiselect 因 `(torrent_id, field_key)` 唯一约束只能存单值，按精确匹配处理。
