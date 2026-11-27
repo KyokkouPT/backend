@@ -11,12 +11,15 @@ import {
   createSectionBody,
   staffActionResponse,
   staffOperationsResponse,
+  sectionField as sectionFieldSchema,
   staffSectionsResponse,
   staffSettingsResponse,
   updateCategoryBody,
   updateSectionBody,
+  updateSectionResponse,
   updateStaffOperationsBody,
   updateStaffSettingsBody,
+  type SectionField,
   type StaffSectionItem,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
@@ -57,6 +60,19 @@ async function saveSetting(db: Db, key: string, value: unknown): Promise<void> {
       .values({ key, value_json: JSON.stringify(value), updated_at: now })
       .execute();
   }
+}
+
+/** 读分区字段定义；配置损坏时返回空数组。 */
+function parseSectionFields(configJson: string): SectionField[] {
+  let config: unknown;
+  try {
+    config = JSON.parse(configJson);
+  } catch {
+    return [];
+  }
+  if (typeof config !== "object" || config === null) return [];
+  const result = sectionFieldSchema.array().safeParse((config as { fields?: unknown }).fields ?? []);
+  return result.success ? result.data : [];
 }
 
 function parseCharter(configJson: string): string {
@@ -319,6 +335,7 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
         display_order: Number(section.display_order),
         review_mode: section.review_mode,
         charter: parseCharter(section.config_json),
+        fields: parseSectionFields(section.config_json),
         categories: categories
           .filter((category) => Number(category.section_id) === Number(section.id))
           .map((category) => ({
@@ -443,17 +460,73 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
       if (!section) throw notFound("section_not_found", "分区不存在");
 
       const patch: Record<string, unknown> = {};
-      if (body.name !== undefined) patch.name = body.name;
-      if (body.display_order !== undefined) patch.display_order = body.display_order;
-      if (body.review_mode !== undefined) patch.review_mode = body.review_mode;
+      const changed: string[] = [];
+      if (body.name !== undefined) {
+        patch.name = body.name;
+        changed.push("name");
+      }
+      if (body.display_order !== undefined) {
+        patch.display_order = body.display_order;
+        changed.push("display_order");
+      }
+      if (body.review_mode !== undefined) {
+        patch.review_mode = body.review_mode;
+        changed.push("review_mode");
+      }
+
+      let config: Record<string, unknown> = {};
+      try {
+        config = JSON.parse(section.config_json) as Record<string, unknown>;
+      } catch {
+        config = {};
+      }
+
       if (body.charter !== undefined) {
-        let config: Record<string, unknown> = {};
-        try {
-          config = JSON.parse(section.config_json) as Record<string, unknown>;
-        } catch {
-          config = {};
-        }
         config.charter = body.charter;
+        changed.push("charter");
+      }
+
+      let orphaned: string[] = [];
+      if (body.fields !== undefined) {
+        // key 必须唯一，否则筛选参数会有歧义。
+        const seen = new Set<string>();
+        for (const field of body.fields) {
+          if (seen.has(field.key)) {
+            throw new HttpProblem(400, "duplicate_field_key", `字段标识重复：${field.key}`, [
+              { path: "fields", message: `字段标识重复：${field.key}` },
+            ]);
+          }
+          seen.add(field.key);
+          // 选项型字段必须给出非空 options，否则上传表单没法渲染。
+          if ((field.type === "select" || field.type === "multiselect") && (field.options ?? []).length === 0) {
+            throw new HttpProblem(400, "field_options_required", `「${field.label}」需要至少一个选项`, [
+              { path: `fields.${field.key}.options`, message: "选项型字段必须有选项" },
+            ]);
+          }
+        }
+
+        config.fields = body.fields.map((field, index) => ({
+          ...field,
+          options: field.type === "select" || field.type === "multiselect" ? field.options : undefined,
+          display_order: field.display_order ?? index,
+        }));
+        changed.push("fields");
+
+        // 被删掉的字段：已有种子数据保留（历史可查），但不再参与筛选。
+        const keptKeys = new Set(body.fields.map((field) => field.key));
+        const usedKeys = await db
+          .selectFrom("torrent_field_values as fv")
+          .innerJoin("torrents as t", "t.id", "fv.torrent_id")
+          .select("fv.field_key as key")
+          .distinct()
+          .where("t.section_id", "=", section.id)
+          .execute();
+        orphaned = usedKeys
+          .map((row) => row.key)
+          .filter((key) => !keptKeys.has(key));
+      }
+
+      if (changed.includes("charter") || changed.includes("fields")) {
         patch.config_json = JSON.stringify(config);
       }
 
@@ -468,13 +541,13 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           action: "section.update",
           target_type: "section",
           target_id: slug,
-          detail_json: JSON.stringify({ fields: Object.keys(patch) }),
+          detail_json: JSON.stringify({ changed, orphaned_fields: orphaned }),
           ip: request.ip,
           created_at: Date.now(),
         })
         .execute();
 
-      return { ok: true };
+      return updateSectionResponse.parse({ ok: true, orphaned_fields: orphaned });
     });
 
     app.put(`${API_PREFIX}/staff/categories/:slug`, async (request) => {

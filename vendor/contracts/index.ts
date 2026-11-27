@@ -1244,6 +1244,76 @@ export type StaffReviewSettings = z.infer<typeof staffReviewSettings>;
 export const staffReviewSettingsResponse = z.object({ settings: staffReviewSettings });
 export type StaffReviewSettingsResponse = z.infer<typeof staffReviewSettingsResponse>;
 
+/* ============================ 站务 · 种子管理 ============================ */
+
+/** 种子状态（站务可见的全部取值）。 */
+export const torrentStatus = z.enum(["pending", "approved", "rejected"]);
+export type TorrentStatus = z.infer<typeof torrentStatus>;
+
+export const staffTorrentItem = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  info_hash: z.string(),
+  section: torrentSectionRef,
+  category: torrentCategoryRef,
+  uploader: torrentUploader.nullable(),
+  size: z.number(),
+  files_count: z.number().int(),
+  status: torrentStatus,
+  promo,
+  zero_bonus: z.boolean(),
+  seeders: z.number().int(),
+  leechers: z.number().int(),
+  completed: z.number().int(),
+  created_at: z.number(),
+});
+export type StaffTorrentItem = z.infer<typeof staffTorrentItem>;
+
+export const staffTorrentListResponse = z.object({
+  items: z.array(staffTorrentItem),
+  next_cursor: z.number().int().nullable(),
+  total: z.number().int(),
+});
+export type StaffTorrentListResponse = z.infer<typeof staffTorrentListResponse>;
+
+export const staffTorrentDetail = staffTorrentItem.extend({
+  description: z.string().nullable(),
+  tags: z.array(z.string()),
+  meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+  /** 当前分区可用的字段定义，供编辑页渲染。 */
+  section_fields: z.array(sectionField),
+});
+export type StaffTorrentDetail = z.infer<typeof staffTorrentDetail>;
+
+/**
+ * 修改种子。
+ *
+ * 分两类字段：
+ * - 内容类（name/description/tags/meta/promo/zero_bonus）：需 `staff.review`；
+ * - 结构类（section/category）：需 `staff.settings`，因为会影响分区列表与筛选。
+ */
+export const updateStaffTorrentBody = z.object({
+  name: z.string().min(1).max(255).optional(),
+  description: z.string().max(20000).nullable().optional(),
+  promo: promo.optional(),
+  zero_bonus: z.boolean().optional(),
+  tags: z.array(z.string().min(1).max(64)).max(8).optional(),
+  /** 只保留该分区定义里的字段；值按字段类型校验。 */
+  meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  section: z.string().min(1).max(32).optional(),
+  category: z.string().min(1).max(32).optional(),
+});
+export type UpdateStaffTorrentBody = z.infer<typeof updateStaffTorrentBody>;
+
+export const updateStaffTorrentResponse = z.object({
+  ok: z.boolean(),
+  /** 实际变更的字段名，空数组表示无变更。 */
+  changed: z.array(z.string()),
+  /** 促销改动会立即影响后续 announce 的流量计算，前端据此提示。 */
+  affects_traffic: z.boolean(),
+});
+export type UpdateStaffTorrentResponse = z.infer<typeof updateStaffTorrentResponse>;
+
 export const updateStaffReviewSettingsBody = staffReviewSettings.partial();
 export type UpdateStaffReviewSettingsBody = z.infer<typeof updateStaffReviewSettingsBody>;
 
@@ -1324,6 +1394,8 @@ export const staffSectionItem = z.object({
   display_order: z.number().int(),
   review_mode: z.string(),
   charter: z.string(),
+  /** 分区字段定义；C 阶段起的筛选能力由它驱动。 */
+  fields: z.array(sectionField),
   categories: z.array(staffCategoryItem),
 });
 export type StaffSectionItem = z.infer<typeof staffSectionItem>;
@@ -1331,13 +1403,33 @@ export type StaffSectionItem = z.infer<typeof staffSectionItem>;
 export const staffSectionsResponse = z.object({ items: z.array(staffSectionItem) });
 export type StaffSectionsResponse = z.infer<typeof staffSectionsResponse>;
 
+/**
+ * 分区字段定义的可编辑部分。
+ *
+ * `key` 是筛选参数名（`field.<key>`），一旦有种子用过就不应该改；
+ * 这里允许改，但改 key 等同于新建字段，旧值会变成孤儿数据。
+ */
+export const sectionFieldInput = sectionField.omit({ display_order: true }).extend({
+  display_order: z.number().int().min(0).max(999).optional(),
+});
+export type SectionFieldInput = z.infer<typeof sectionFieldInput>;
+
 export const updateSectionBody = z.object({
   name: z.string().min(1).max(64).optional(),
   display_order: z.number().int().min(0).optional(),
   review_mode: z.string().min(1).max(16).optional(),
   charter: z.string().max(2000).optional(),
+  /** 整体替换字段定义；不传表示不改。 */
+  fields: z.array(sectionFieldInput).max(40).optional(),
 });
 export type UpdateSectionBody = z.infer<typeof updateSectionBody>;
+
+export const updateSectionResponse = z.object({
+  ok: z.boolean(),
+  /** 已有种子用过、但新定义里已删除的字段 key；数据保留，仅不再可筛选。 */
+  orphaned_fields: z.array(z.string()),
+});
+export type UpdateSectionResponse = z.infer<typeof updateSectionResponse>;
 
 export const updateCategoryBody = z.object({
   name: z.string().min(1).max(64).optional(),
