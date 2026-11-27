@@ -163,6 +163,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
                 { key: "staff-settings", href: "/staff/settings", label: "站点设置", icon: "settings" },
                 { key: "staff-account-lifecycle", href: "/staff/account-lifecycle", label: "账号生命周期", icon: "users" },
                 { key: "staff-download-rules", href: "/staff/download-rules", label: "下载规则", icon: "scroll-text" },
+                { key: "staff-promo", href: "/staff/promo", label: "促销设置", icon: "sparkles" },
                 { key: "staff-sections", href: "/staff/sections", label: "分区", icon: "layers" },
               ]
             : []),
