@@ -23,7 +23,8 @@ import { signDownHash } from "../lib/downhash.js";
 import { performExchange, parseParams, toExchangeItemView } from "../lib/exchange.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
-import { listTorrents } from "../lib/torrent-query.js";
+import { listTorrents, promoResolverFrom } from "../lib/torrent-query.js";
+import { loadPromoPolicy } from "../lib/promo-policy.js";
 import { loadFieldDefinitions, parseListQuery } from "../lib/torrent-filters.js";
 import { parseOrThrow } from "../lib/validate.js";
 
@@ -374,7 +375,8 @@ export function economyRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         maxLimit: 100,
         allowCatAlias: true,
       });
-      const result = await listTorrents(db, filters, Number(user.id));
+      const { policy } = await loadPromoPolicy(db);
+      const result = await listTorrents(db, filters, Number(user.id), promoResolverFrom(policy));
 
       const items = result.items
         .map((torrent) => {

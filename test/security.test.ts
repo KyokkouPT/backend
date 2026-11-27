@@ -159,7 +159,7 @@ describe("staff moderation", () => {
     const body = summary.json() as { open_reports: number; anomalies: number; schema_version: number };
     expect(body.open_reports).toBeGreaterThanOrEqual(1);
     expect(body.anomalies).toBeGreaterThanOrEqual(1);
-      expect(body.schema_version).toBe(40);
+      expect(body.schema_version).toBe(41);
 
     const search = await ctx.app.inject({
       method: "GET",

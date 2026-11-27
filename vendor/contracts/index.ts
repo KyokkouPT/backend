@@ -343,6 +343,60 @@ export const publishDownloadRulesBody = z.object({ revision: z.number().int().mi
 export const promo = z.enum(["free", "2x", "50", "30", "none"]);
 export type Promo = z.infer<typeof promo>;
 
+/* ============================ 促销体系 ============================ */
+
+/**
+ * 促销叠加方式。
+ *
+ * - `best`（默认）：取所有适用促销里对用户最优惠的一个，不叠加；
+ * - `stack`：多个促销相乘（免费优先，仍是 0）；
+ * - `site_override`：全站促销直接覆盖单种促销。
+ */
+export const promoStackMode = z.enum(["best", "stack", "site_override"]);
+export type PromoStackMode = z.infer<typeof promoStackMode>;
+
+/** 促销来源：单种手动设置 / 全站活动 / 自动规则。 */
+export const promoSource = z.enum(["torrent", "site", "auto"]);
+export type PromoSource = z.infer<typeof promoSource>;
+
+export const promoPolicy = z.object({
+  /** 全站促销：`none` 表示未启用。 */
+  site_promo: promo,
+  /** 全站促销截止时间；null 表示手动关闭前一直有效。 */
+  site_promo_ends_at: z.number().int().nullable(),
+  stack_mode: promoStackMode,
+  /** 单种促销到期后自动转换；`none` 表示不转换。 */
+  expire_promo: promo,
+  /** 随机促销权重，0 表示关闭。命中后按 promo 加权抽取。 */
+  random_enabled: z.boolean(),
+  random_chance_percent: z.number().int().min(0).max(100),
+  /** 大种子自动促销：体积阈值（字节），0 表示关闭。 */
+  large_torrent_bytes: z.number().int().min(0),
+  large_torrent_promo: promo,
+});
+export type PromoPolicy = z.infer<typeof promoPolicy>;
+
+export const promoPolicyResponse = z.object({
+  policy: promoPolicy,
+  revision: z.number().int(),
+});
+export type PromoPolicyResponse = z.infer<typeof promoPolicyResponse>;
+
+export const updatePromoPolicyBody = promoPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdatePromoPolicyBody = z.infer<typeof updatePromoPolicyBody>;
+
+/** 生效后的促销，供前端展示与测试断言。 */
+export const effectivePromo = z.object({
+  promo,
+  source: promoSource,
+  /** 命中的全部来源，按优惠程度排序；第一个即生效值。 */
+  candidates: z.array(z.object({ promo, source: promoSource })),
+});
+export type EffectivePromo = z.infer<typeof effectivePromo>;
+
+
 export const torrentSectionRef = z.object({ slug: z.string(), name: z.string() });
 export const torrentCategoryRef = z.object({ slug: z.string(), name: z.string() });
 export const torrentUploader = z.object({
@@ -367,6 +421,8 @@ export const torrentSummary = z.object({
   tags: z.array(z.string()),
   meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   zero_bonus: z.boolean(),
+  /** 计入实际生效的促销（含全站活动与自动规则）；`promo` 仍是单种设置值。 */
+  effective_promo: effectivePromo,
   owned: z.boolean(),
   download_url: z.string(),
 });
@@ -1266,8 +1322,13 @@ export const staffTorrentItem = z.object({
   leechers: z.number().int(),
   completed: z.number().int(),
   created_at: z.number(),
+  /** 促销到期时间；null 表示不过期。 */
+  promo_ends_at: z.number().int().nullable(),
 });
 export type StaffTorrentItem = z.infer<typeof staffTorrentItem>;
+
+/** 生效促销，与列表展示保持一致，便于站务核对「页面写免费、结算是否也免」。 */
+export const staffTorrentEffective = effectivePromo;
 
 export const staffTorrentListResponse = z.object({
   items: z.array(staffTorrentItem),
@@ -1296,6 +1357,8 @@ export const updateStaffTorrentBody = z.object({
   name: z.string().min(1).max(255).optional(),
   description: z.string().max(20000).nullable().optional(),
   promo: promo.optional(),
+  /** 促销到期时间；到时按策略的 `expire_promo` 自动转换。null 表示不过期。 */
+  promo_ends_at: z.number().int().nullable().optional(),
   zero_bonus: z.boolean().optional(),
   tags: z.array(z.string().min(1).max(64)).max(8).optional(),
   /** 只保留该分区定义里的字段；值按字段类型校验。 */

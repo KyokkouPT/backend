@@ -3,6 +3,8 @@ import type { TorrentDetail, TorrentFile, TorrentSummary } from "@kyokkou/contra
 import type { Db } from "../db/db.js";
 import { toTorrentSummary } from "./serialize.js";
 import type { FieldFilter } from "./torrent-fields.js";
+import type { EffectivePromo, PromoPolicy } from "@kyokkou/contracts";
+import { normalizePromo, resolveEffectivePromo } from "./promo.js";
 import type { TorrentFilters, TorrentSort } from "./torrent-filters.js";
 
 export type { TorrentFilters, TorrentSort } from "./torrent-filters.js";
@@ -77,7 +79,18 @@ const SUMMARY_COLUMNS = [
   "u.username as uploader_name",
 ] as const;
 
-function toSummary(row: SummaryRow, tags: string[], viewerId: number | null): TorrentSummary {
+/**
+ * 把策略算出的生效促销接进摘要。
+ *
+ * `promoFor` 由调用方传入（通常基于已加载的策略），这样一次列表请求只算一次策略、
+ * 不额外查库；默认实现表示「不叠加、按单种值」。
+ */
+function toSummary(
+  row: SummaryRow,
+  tags: string[],
+  viewerId: number | null,
+  promoFor: PromoResolver = identityPromo,
+): TorrentSummary {
   return toTorrentSummary(
     {
       id: Number(row.id),
@@ -100,7 +113,28 @@ function toSummary(row: SummaryRow, tags: string[], viewerId: number | null): To
     },
     tags,
     viewerId !== null && row.uploader_id !== null && Number(row.uploader_id) === viewerId,
+    promoFor(row.promo, Number(row.size)),
   );
+}
+
+/** 生效促销解析器：输入单种值与体积，返回生效促销。 */
+export type PromoResolver = (torrentPromo: string, size: number) => EffectivePromo;
+
+const identityPromo: PromoResolver = (torrentPromo) => ({
+  promo: (torrentPromo as EffectivePromo["promo"]) ?? "none",
+  source: "torrent",
+  candidates: [],
+});
+
+/** 从策略构造解析器；策略只加载一次，闭包内复用。 */
+export function promoResolverFrom(policy: PromoPolicy, now = Date.now()): PromoResolver {
+  return (torrentPromo, size) =>
+    resolveEffectivePromo({
+      torrentPromo: normalizePromo(torrentPromo),
+      size,
+      now,
+      policy,
+    });
 }
 
 async function tagsFor(db: Db, ids: number[]): Promise<Map<number, string[]>> {
@@ -127,6 +161,7 @@ export async function listTorrents(
   db: Db,
   filters: TorrentFilters,
   viewerId: number | null,
+  promoFor: PromoResolver = identityPromo,
 ): Promise<{ items: TorrentSummary[]; nextCursor: string | null }> {
   let query = db
     .selectFrom("torrents as t")
@@ -176,7 +211,7 @@ export async function listTorrents(
   const page = rows.slice(0, filters.limit);
   const tags = await tagsFor(db, page.map((row) => Number(row.id)));
 
-  const items = page.map((row) => toSummary(row, tags.get(Number(row.id)) ?? [], viewerId));
+  const items = page.map((row) => toSummary(row, tags.get(Number(row.id)) ?? [], viewerId, promoFor));
   const nextCursor =
     filters.sort === "added_desc" && rows.length > filters.limit
       ? String(page[page.length - 1]?.id ?? "")
@@ -200,6 +235,7 @@ export async function loadTorrentDetail(
   db: Db,
   id: number,
   viewerId: number | null,
+  promoFor: PromoResolver = identityPromo,
 ): Promise<TorrentDetail | null> {
   const row = (await db
     .selectFrom("torrents as t")
@@ -244,7 +280,7 @@ export async function loadTorrentDetail(
     relatedRows.map((related) => Number(related.id)),
   );
 
-  const summary = toSummary(row, tags.get(id) ?? [], viewerId);
+  const summary = toSummary(row, tags.get(id) ?? [], viewerId, promoFor);
 
   return {
     ...summary,
@@ -252,7 +288,7 @@ export async function loadTorrentDetail(
     description: row.description,
     files,
     related: (relatedRows as unknown as SummaryRow[]).map((related) =>
-      toSummary(related, relatedTagMap.get(Number(related.id)) ?? [], viewerId),
+      toSummary(related, relatedTagMap.get(Number(related.id)) ?? [], viewerId, promoFor),
     ),
   };
 }

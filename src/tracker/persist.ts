@@ -1,5 +1,7 @@
 import type { Selectable } from "kysely";
+import type { Promo } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
+import { downloadFactorOf, uploadFactorOf } from "../lib/promo.js";
 import { evaluateHnr } from "../lib/hnr.js";
 import { touchAccountActivity } from "../lib/account-activity.js";
 import type { TorrentsTable, UsersTable } from "../db/types.js";
@@ -17,7 +19,9 @@ const MAX_SEEDTIME_DELTA_MS = 6 * 3_600_000;
  * - 每个 peer 会话单独记录上一轮 counters，同一会话重复 announce 不会重复计数；
  * - 新 peer 会话（重新下载/重新做种）从 0 开始，会计入新的流量；
  * - event=completed 只计一次（snatches.completed_at + torrents.completed）；
- * - promo 影响站点统计：free 不计下载、2x 上传双倍、50/30 打折。
+ * - promo 影响站点统计：free 不计下载、2x 上传双倍、50/30 打折；
+ * - 结算用的 promo 必须是**生效促销**（含全站活动与自动规则），由调用方算好传入，
+ *   保证与浏览页展示一致。
  */
 export async function recordAnnounce(
   db: Db,
@@ -29,7 +33,8 @@ export async function recordAnnounce(
     downloaded: number;
     left: number;
     event: string;
-    promo: string;
+    /** 生效促销（`resolveEffectivePromo` 的结果），不是 `torrents.promo` 原值。 */
+    promo: Promo;
   },
 ): Promise<void> {
   const now = Date.now();
@@ -138,9 +143,8 @@ export async function recordAnnounce(
         .execute();
     }
 
-    const uploadFactor = input.promo === "2x" ? 2 : 1;
-    const downloadFactor =
-      input.promo === "free" ? 0 : input.promo === "50" ? 0.5 : input.promo === "30" ? 0.3 : 1;
+    const uploadFactor = uploadFactorOf(input.promo);
+    const downloadFactor = downloadFactorOf(input.promo);
 
     if (uploadDelta > 0 || downloadDelta > 0) {
       const currentUser = await trx

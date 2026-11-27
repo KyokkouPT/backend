@@ -8,6 +8,8 @@ import { recordAnnounce } from "../tracker/persist.js";
 import { bufferToAscii, parseRawQuery } from "../tracker/raw-query.js";
 import { compactIPv4, compactIPv6, normalizeIp } from "../tracker/registry.js";
 import { countPeers, listPeers, removePeer, syncTorrentCounts, upsertPeer } from "../tracker/peer-store.js";
+import { loadPromoPolicy } from "../lib/promo-policy.js";
+import { effectivePromoFor } from "../lib/promo.js";
 
 function failure(reason: string): Buffer {
   return encodeBencode({ "failure reason": reason });
@@ -58,6 +60,9 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         .executeTakeFirst();
       if (!torrent) return reply.send(failure("torrent not found or not approved"));
 
+      // 促销策略每次 announce 读一次：策略改动需要立即生效，不做进程内缓存。
+      const { policy: promoPolicy } = await loadPromoPolicy(db);
+
       const port = asInt(bufferToAscii(query.get("port")?.[0]));
       if (port <= 0 || port > 65535) return reply.send(failure("invalid port"));
 
@@ -95,7 +100,8 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         downloaded,
         left,
         event,
-        promo: torrent.promo,
+        // 结算用生效促销，与浏览页展示共用同一个解析函数。
+        promo: effectivePromoFor(promoPolicy, torrent.promo, Number(torrent.size)),
       });
 
       const settings = await loadSettings(db);

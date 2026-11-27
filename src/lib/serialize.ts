@@ -1,4 +1,4 @@
-import type { Promo, TorrentSummary, UserSummary } from "@kyokkou/contracts";
+import type { EffectivePromo, Promo, TorrentSummary, UserSummary } from "@kyokkou/contracts";
 import type { Selectable } from "kysely";
 import type { ClassesTable, UsersTable } from "../db/types.js";
 
@@ -93,10 +93,17 @@ export type TorrentJoinRow = {
   uploader_name: string | null;
 };
 
+/**
+ * 生成列表/详情用的种子摘要。
+ *
+ * `effective` 必须是调用方按当前促销策略算好的值 —— 不能在展示层另算一份，
+ * 否则会出现「列表显示免费、结算却扣流量」这种不一致。
+ */
 export function toTorrentSummary(
   row: TorrentJoinRow,
   tags: string[],
   owned: boolean,
+  effective: EffectivePromo = { promo: "none", source: "torrent", candidates: [] },
 ): TorrentSummary {
   const promo: Promo = PROMO_VALUES.has(row.promo) ? (row.promo as Promo) : "none";
 
@@ -112,6 +119,7 @@ export function toTorrentSummary(
     size: Number(row.size),
     files_count: Number(row.files_count),
     promo,
+    effective_promo: effective,
     zero_bonus: Number(row.zero_bonus) === 1,
     seeders: Number(row.seeders),
     leechers: Number(row.leechers),

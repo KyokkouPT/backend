@@ -54,6 +54,7 @@ type StaffTorrentRow = {
   category_slug: string;
   category_name: string;
   uploader_name: string | null;
+  promo_ends_at: number | null;
   section_config: string;
 };
 
@@ -75,6 +76,7 @@ const LIST_COLUMNS = [
   "t.created_at as created_at",
   "t.description as description",
   "t.meta_json as meta_json",
+  "t.promo_ends_at as promo_ends_at",
   "t.deleted_at as deleted_at",
   "s.slug as section_slug",
   "s.name as section_name",
@@ -125,6 +127,7 @@ function toItem(row: StaffTorrentRow) {
     leechers: Number(row.leechers),
     completed: Number(row.completed),
     created_at: Number(row.created_at),
+    promo_ends_at: row.promo_ends_at === null ? null : Number(row.promo_ends_at),
   };
 }
 
@@ -332,7 +335,20 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
 
       if (body.promo !== undefined && body.promo !== current.promo) {
         patch.promo = body.promo;
+        // 手动改促销时来源归为 torrent，避免把自动规则的结果误标成手动。
+        patch.promo_source = "torrent";
         changed.push("promo");
+      }
+
+      if (body.promo_ends_at !== undefined) {
+        const next = body.promo_ends_at;
+        if (next !== null && next <= Date.now()) {
+          throw badRequest("invalid_promo_end", "促销结束时间必须晚于当前时间");
+        }
+        if (next !== current.promo_ends_at) {
+          patch.promo_ends_at = next;
+          changed.push("promo_ends_at");
+        }
       }
 
       if (body.zero_bonus !== undefined) {

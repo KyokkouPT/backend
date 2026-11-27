@@ -265,6 +265,10 @@ export interface TorrentsTable {
   files_count: number;
   status: string;
   promo: string;
+  /** 单种促销到期时间；到期后按策略转换，null 表示不过期。 */
+  promo_ends_at: number | null;
+  /** 促销来源：torrent（手动）/ site（全站）/ auto（自动规则）；DB 默认 torrent。 */
+  promo_source: Generated<string>;
   seeders: number;
   leechers: number;
   completed: number;
@@ -293,6 +297,12 @@ export interface TorrentFieldValuesTable {
   value_text: string;
   /** 仅 number 字段写入；布尔字段用 value_text 的 1/0。 */
   value_number: number | null;
+}
+
+export interface PromoPolicyTable {
+  id: number;
+  revision: number;
+  policy_json: string;
 }
 
 export interface TagsTable {
@@ -628,6 +638,7 @@ export interface Database {
   tags: TagsTable;
   torrent_tags: TorrentTagsTable;
   promo_events: PromoEventsTable;
+  promo_policy: PromoPolicyTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

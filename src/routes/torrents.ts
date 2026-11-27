@@ -20,8 +20,10 @@ import { assertDownloadRulesAccepted } from "../lib/download-rules.js";
 import { HttpProblem, badRequest, conflict, notFound, unauthorized } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { parseOrThrow } from "../lib/validate.js";
-import { listTorrents, loadTorrentDetail } from "../lib/torrent-query.js";
+import { listTorrents, loadTorrentDetail, promoResolverFrom } from "../lib/torrent-query.js";
 import { loadFieldDefinitions, parseListQuery } from "../lib/torrent-filters.js";
+import { loadPromoPolicy } from "../lib/promo-policy.js";
+import { rollRandomPromo } from "../lib/promo.js";
 import { isFilledFieldValue, normalizeFieldValue } from "../lib/torrent-fields.js";
 import { numberCount } from "../lib/serialize.js";
 
@@ -60,7 +62,9 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       const fieldDefs = await loadFieldDefinitions(db, section);
       const filters = parseListQuery(query, fieldDefs, { defaultLimit: 20, maxLimit: 50 });
       const viewerId = request.auth ? Number(request.auth.user.id) : null;
-      const result = await listTorrents(db, filters, viewerId);
+      // 促销策略一次加载，列表内所有行复用同一个解析器。
+      const { policy } = await loadPromoPolicy(db);
+      const result = await listTorrents(db, filters, viewerId, promoResolverFrom(policy));
       return torrentListResponse.parse({ items: result.items, next_cursor: result.nextCursor });
     });
 
@@ -69,7 +73,8 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       if (!Number.isInteger(id) || id <= 0) throw notFound("torrent_not_found", "种子不存在");
 
       const viewerId = request.auth ? Number(request.auth.user.id) : null;
-      const detail = await loadTorrentDetail(db, id, viewerId);
+      const { policy } = await loadPromoPolicy(db);
+      const detail = await loadTorrentDetail(db, id, viewerId, promoResolverFrom(policy));
       if (!detail) throw notFound("torrent_not_found", "种子不存在");
 
       return torrentDetail.parse(detail);
@@ -196,10 +201,18 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         normalizedFields.set(def.key, normalized);
       }
 
-      const promo = fields.promo && PROMO_VALUES.has(fields.promo) ? fields.promo : "none";
+      let promo = fields.promo && PROMO_VALUES.has(fields.promo) ? fields.promo : "none";
       const zeroBonus = fields.zero_bonus === "true" || fields.zero_bonus === "1";
       const name = (fields.name?.trim() || parsed.name).slice(0, 255);
       const description = fields.description?.trim() ? fields.description.trim() : null;
+
+      // 随机促销与自动促销只在上传时决定一次，写进库后保持稳定。
+      const { policy: promoPolicy } = await loadPromoPolicy(db);
+      if (promo === "none") {
+        const rolled = rollRandomPromo(promoPolicy);
+        if (rolled !== null) promo = rolled;
+      }
+      const promoSource = "torrent";
 
       const settings = await loadSettings(db);
       const published = await db
@@ -229,6 +242,7 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
           files_count: parsed.files.length,
           status,
           promo,
+          promo_source: promoSource,
           zero_bonus: zeroBonus ? 1 : 0,
           seeders: 0,
           leechers: 0,
