@@ -326,3 +326,20 @@
 - 截图：`_screenshots/d2-promo-default.png`、`d2-promo-site-free.png`、`d2-browse-site-free.png`、`d2-promo-stack.png`、`d2-torrent-edit-promo.png`、`d2-torrent-promo-ends.png`、`d2-promo-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 工具踩坑：ego-browser 的 `page.fill()` 对 `datetime-local` 不会触发 React 的 onChange，导致按钮仍显示「没有变更」。改用原生 value setter + `input`/`change` 事件后正常。这是测试工具限制，不是应用缺陷。
 - 未做（留给 D3）：置顶（一级/二级 + 背景色）、自动热门、匿名发布、移动分区批量操作、种子删除/恢复。
+
+## D3a 置顶、匿名发布、软删除与恢复（2026-11-28）
+
+- 提交：backend `9b9f2d7` / frontend `d2df48b`。后端后续补修：站务详情不过滤 `deleted_at`、已删除禁止编辑。
+- 迁移042新增 `torrents.pin_level`（0/1/2）、`pin_note`、`anonymous`、`delete_reason` 与置顶索引。
+- 置顶：`added_desc` 排序改为「`pin_level` 倒序 → 发布时间倒序」，二级优先于一级；浏览列表显示置顶徽章与悬浮说明。
+- 匿名发布：`torrentSummary.uploader` 在匿名时为 null，`anonymous` 对外可见；**站务列表与详情仍显示真实发布者**，否则运营无法定位上传者。
+- 软删除：`DELETE /staff/torrents/:id` 需 `torrent.delete` 权限 + 理由必填，写审计并给发布者发站内通知；删除后公开列表、详情、RSS、首页全部不可见。`POST /staff/torrents/:id/restore` 恢复。
+- 权限分项：置顶需 `torrent.pin`、匿名需 `torrent.anonymous`、删除需 `torrent.delete`，与 `staff.review` 解耦。契约 `PERMISSIONS` 补上 `torrent.*` 键（此前只有字符串字面量，TS 无法引用）。
+- **修掉一个真实权限绕过**：置顶/匿名的权限检查原先写在「值有变化」分支里，于是把值设成与当前相同即可绕过检查。改为权限判断先于变更判断，并补了回归用例。
+- 站务详情不再过滤 `deleted_at`（否则删除后打不开编辑页，无法恢复）；已删除种子编辑返回 409 `torrent_deleted` 而不是 404，让用户知道「先恢复再编辑」。
+- 测试：`test/torrent-pin-anonymous.test.ts` 10 项，覆盖置顶排序优先级、越界拒绝、无 pin 权限时内容改动仍允许、匿名对外隐藏但站务可见、删除后公开不可见+通知+审计、`status=deleted` 可查、恢复后可见、重复删除/恢复 409、权限与 CSRF、RSS 与首页不含已删除、已删除详情可打开但编辑被拒。
+- Docker 后端 typecheck、45 文件 316 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-d3.db`，原生 31141/31142，原站未触碰）：ego-browser 验证编辑页置顶/匿名/删除控件齐全、二级置顶后浏览页该种子排首位且带置顶标记、匿名保存后公开详情 `uploader:null` 且刷新保持、删除后公开详情 404 且编辑页显示「已删除」与原因、恢复后公开详情 200、列表状态筛选含「已删除」、匿名徽章正确、390px 无横向溢出。
+- 截图：`_screenshots/d3-torrent-pin-anon.png`、`d3-browse-pinned.png`、`d3-torrent-anonymous.png`、`d3-delete-confirm.png`、`d3-deleted.png`、`d3-torrents-list.png`、`d3-torrent-edit-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 工具踩坑：React 受控 `checkbox`/`datetime-local`/`textarea` 用 `page.fill()` 或原生 setter 都不会触发 onChange，必须用 `page.click()` 走 CDP 真实输入事件。上一轮 D2 记录里说「原生 setter + input 事件可行」对 checkbox 不成立，此处更正。
+- 未做（留给 D3b/D3c）：自动热门、移动分区批量操作、技术信息/文件树/NFO/MediaInfo、多 Tracker URL、客户端策略、SeedBox、速度档、announce 日志、死种清理。

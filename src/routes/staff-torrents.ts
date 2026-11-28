@@ -302,7 +302,7 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
         .leftJoin("users as u", "u.id", "t.uploader_id")
         .select(LIST_COLUMNS)
         .where("t.id", "=", id)
-        .where("t.deleted_at", "is", null)
+        // 站务详情不过滤 deleted_at：删除后仍要能打开页面才能恢复。
         .executeTakeFirst()) as unknown as StaffTorrentRow | undefined;
 
       if (!row) throw notFound("torrent_not_found", "种子不存在");
@@ -340,9 +340,12 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
         .leftJoin("users as u", "u.id", "t.uploader_id")
         .select(LIST_COLUMNS)
         .where("t.id", "=", id)
-        .where("t.deleted_at", "is", null)
         .executeTakeFirst()) as unknown as StaffTorrentRow | undefined;
       if (!current) throw notFound("torrent_not_found", "种子不存在");
+      // 已删除的种子只能恢复，不能编辑，否则改动会在恢复后突然出现。
+      if (current.deleted_at !== null) {
+        throw conflict("torrent_deleted", "该种子已删除，请先恢复再编辑");
+      }
 
       const wantsStructureChange = body.section !== undefined || body.category !== undefined;
       if (wantsStructureChange && !auth.permissions.includes(PERMISSIONS.staffSettings)) {

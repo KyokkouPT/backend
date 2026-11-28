@@ -430,3 +430,55 @@ describe("隐藏种子的可见性", () => {
     }
   });
 });
+
+describe("已删除种子的站务可访问性", () => {
+  it("删除后站务详情仍可打开，但编辑被拒绝，恢复后可编辑", async () => {
+    const id = (await approvedTorrentIds(1))[0]!;
+
+    const del = await ctx.app.inject({
+      method: "DELETE",
+      url: `${API_PREFIX}/staff/torrents/${String(id)}`,
+      headers: headers(admin),
+      payload: { reason: "验证删除后仍可打开" },
+    });
+    expect(del.statusCode).toBe(200);
+
+    // 站务详情必须能打开，否则前端无法渲染恢复入口
+    const detail = await ctx.app.inject({
+      method: "GET",
+      url: `${API_PREFIX}/staff/torrents/${String(id)}`,
+      headers: headers(admin),
+    });
+    expect(detail.statusCode).toBe(200);
+    const body = detail.json() as { deleted_at: number | null; delete_reason: string | null };
+    expect(body.deleted_at).not.toBeNull();
+    expect(body.delete_reason).toBe("验证删除后仍可打开");
+
+    // 编辑被明确拒绝（而不是 404，否则用户不知道发生了什么）
+    const edit = await ctx.app.inject({
+      method: "PATCH",
+      url: `${API_PREFIX}/staff/torrents/${String(id)}`,
+      headers: headers(admin),
+      payload: { promo: "free" },
+    });
+    expect(edit.statusCode).toBe(409);
+    expect((edit.json() as { code: string }).code).toBe("torrent_deleted");
+
+    // 恢复后可以编辑
+    const restore = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/staff/torrents/${String(id)}/restore`,
+      headers: headers(admin),
+      payload: {},
+    });
+    expect(restore.statusCode).toBe(200);
+
+    const editAfter = await ctx.app.inject({
+      method: "PATCH",
+      url: `${API_PREFIX}/staff/torrents/${String(id)}`,
+      headers: headers(admin),
+      payload: { promo: "free" },
+    });
+    expect(editAfter.statusCode).toBe(200);
+  });
+});
