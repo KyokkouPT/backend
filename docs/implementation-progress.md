@@ -377,3 +377,21 @@
 - 截图：`_screenshots/d3c-tracker-default.png`、`d3c-tracker-url.png`、`d3c-dead-cleanup.png`、`d3c-browse-dead.png`、`d3c-tracker-with-data.png`、`d3c-tracker-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 工具踩坑（再次确认）：React 受控输入必须用 `page.keyboard.type()` 或 `page.click()` 触发真实输入事件；`page.fill()` 与原生 value setter 对受控组件都不生效。
 - D 阶段未做：技术信息/文件树/NFO/MediaInfo 展示、SeedBox、上传/下载速度档、客户端黑白名单（当前只做识别与统计，未做拦截）。
+
+## E1 每日签到（2026-11-28）
+
+- 提交：backend `95df4bf` + `e579784` / frontend `a93251c`。
+- 迁移045新增 `checkin_policy`（默认关闭）与 `checkin_records`；`(user_id, day)` 唯一索引直接表达「一天只能签一次」。
+- **日期按基准时区存成 `YYYY-MM-DD` 字符串**，不存时间戳：用时间戳会让「今天」在跨时区/夏令时下产生歧义，也无法直接做唯一约束。默认东八区（480 分钟），可配。
+- 连续天数由「昨天是否有记录」逐日回溯推导，不额外维护计数器 —— 补签后连续天数自动重算，不需要修复脚本。
+- 奖励模型：首日 `base`，连续每天 `+increment`，上限 `max`；断签重置为 base。另有阶梯奖励（连续到指定天数当天额外发一笔）。
+- 补签：只能补今天之前、最近 30 天内、无记录的日期；按当时应有的连续天数计奖励，扣补签费，写**两条账本**（`checkin_makeup_fee` 与 `checkin`）便于审计区分。
+- 冻结保护：收益冻结期间不能签到/补签（与兑换一致）；账号非 active/suspended 拒绝。
+- 并发：签到与补签都在事务内先查后写，并用唯一索引兜底，重复请求返回 409 `already_checked_in`。
+- 接口：`GET/POST /me/checkin`、`POST /me/checkin/makeup`、`GET/PUT /staff/checkin-policy`（`staff.settings` + CSRF + revision 乐观锁）。未登录读状态只返回 `enabled`，不泄露他人数据。
+- 测试：`test/checkin.test.ts` 19 项，覆盖时区切日与跨月跨年、奖励递增与上限、阶梯只在命中日发、策略默认值与越界收敛/冲突、签到幂等、连续与断签重置、冻结拒绝、状态接口的今日/明日预告、补签扣费与两条账本、补签的今天/未来/超期/重复/余额不足边界、接口权限与 CSRF。
+- Docker 后端 typecheck、48 文件 367 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-e1.db`，原生 31171/31172，原站未触碰）：ego-browser 验证设置页默认关闭与前 8 天奖励预览、启用后 `/me/bonus` 出现签到卡片与日历、实际签到余额 7714→7724 且刷新后保持、连续 7 天命中阶梯时奖励 22+20=42 且账本记「连续 7 天（含阶梯奖励 20）」、390px 无横向溢出。
+- **修掉一个缓存缺陷**：`/me/bonus` 在 Next dev 模式下会缓存 RSC 结果，签到后立刻刷新仍显示旧状态（streak 1 而非 7）。给页面加 `fetchCache = "force-no-store"` 明确声明不可缓存。生产构建下 `force-dynamic` 本已足够，但 dev 模式会误导验收，所以显式声明。
+- 截图：`_screenshots/e1-checkin-policy.png`、`e1-checkin-enabled.png`、`e1-checkin-user.png`、`e1-checkin-done.png`、`e1-checkin-streak.png`、`e1-checkin-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- E 阶段剩余：勋章、收藏/好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
