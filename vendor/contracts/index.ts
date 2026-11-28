@@ -437,6 +437,97 @@ export const setTorrentHotBody = z.object({
 });
 export type SetTorrentHotBody = z.infer<typeof setTorrentHotBody>;
 
+/* ============================ Tracker 运营 ============================ */
+
+export const trackerPolicy = z.object({
+  /** announce 采样日志；默认关闭（热路径写库开销大）。 */
+  announce_log_enabled: z.boolean(),
+  announce_log_retention_days: z.number().int().min(1).max(90),
+  dead_torrent_enabled: z.boolean(),
+  /** 多少天无做种算死种。 */
+  dead_after_days: z.number().int().min(1).max(3650),
+  /** 允许的滞留下载数上限；0 表示只清理完全没有 peer 的种子。 */
+  dead_min_seeders: z.number().int().min(0).max(100000),
+  /** 死种处理：只标记还是同时软删除。 */
+  dead_action: z.enum(["mark", "delete"]),
+});
+export type TrackerPolicy = z.infer<typeof trackerPolicy>;
+
+export const trackerPolicyResponse = z.object({
+  policy: trackerPolicy,
+  revision: z.number().int(),
+});
+export type TrackerPolicyResponse = z.infer<typeof trackerPolicyResponse>;
+
+export const updateTrackerPolicyBody = trackerPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdateTrackerPolicyBody = z.infer<typeof updateTrackerPolicyBody>;
+
+export const trackerUrlItem = z.object({
+  id: z.number().int(),
+  url: z.string(),
+  label: z.string().nullable(),
+  protocol: z.enum(["http", "https", "udp"]),
+  display_order: z.number().int(),
+  enabled: z.boolean(),
+});
+export type TrackerUrlItem = z.infer<typeof trackerUrlItem>;
+
+export const trackerUrlsResponse = z.object({ items: z.array(trackerUrlItem) });
+export type TrackerUrlsResponse = z.infer<typeof trackerUrlsResponse>;
+
+export const createTrackerUrlBody = z.object({
+  url: z.string().min(4).max(255),
+  label: z.string().max(64).optional(),
+  display_order: z.number().int().min(0).max(999).optional(),
+});
+export type CreateTrackerUrlBody = z.infer<typeof createTrackerUrlBody>;
+
+export const updateTrackerUrlBody = z.object({
+  label: z.string().max(64).nullable().optional(),
+  display_order: z.number().int().min(0).max(999).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateTrackerUrlBody = z.infer<typeof updateTrackerUrlBody>;
+
+/** 客户端分布统计。 */
+export const clientStatItem = z.object({
+  family: z.string(),
+  label: z.string(),
+  peers: z.number().int(),
+  seeders: z.number().int(),
+  leechers: z.number().int(),
+});
+export type ClientStatItem = z.infer<typeof clientStatItem>;
+
+export const clientStatsResponse = z.object({
+  items: z.array(clientStatItem),
+  total: z.number().int(),
+});
+export type ClientStatsResponse = z.infer<typeof clientStatsResponse>;
+
+/** announce 日志条目（站务查看）。 */
+export const announceLogItem = z.object({
+  id: z.number().int(),
+  username: z.string().nullable(),
+  torrent_name: z.string().nullable(),
+  event: z.string().nullable(),
+  ip: z.string().nullable(),
+  uploaded: z.number(),
+  downloaded: z.number(),
+  left: z.number(),
+  client_name: z.string().nullable(),
+  created_at: z.number(),
+});
+export type AnnounceLogItem = z.infer<typeof announceLogItem>;
+
+export const announceLogsResponse = z.object({
+  items: z.array(announceLogItem),
+  next_cursor: z.number().int().nullable(),
+});
+export type AnnounceLogsResponse = z.infer<typeof announceLogsResponse>;
+
 /* ============================ 批量移动分区 ============================ */
 
 export const bulkMoveBody = z.object({
@@ -498,6 +589,8 @@ export const torrentSummary = z.object({
   anonymous: z.boolean(),
   /** 自动或手动标记的热门。 */
   hot: z.boolean(),
+  /** 被死种清理标记过；列表上显示提示，仍可见。 */
+  dead: z.boolean(),
   owned: z.boolean(),
   download_url: z.string(),
 });
@@ -1405,6 +1498,7 @@ export const staffTorrentItem = z.object({
   pin_note: z.string().nullable(),
   anonymous: z.boolean(),
   hot: z.boolean(),
+  dead: z.boolean(),
   /** 已软删除时的时间与原因；null 表示未删除。 */
   deleted_at: z.number().int().nullable(),
   delete_reason: z.string().nullable(),

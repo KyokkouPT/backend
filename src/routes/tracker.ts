@@ -10,6 +10,8 @@ import { compactIPv4, compactIPv6, normalizeIp } from "../tracker/registry.js";
 import { countPeers, listPeers, removePeer, syncTorrentCounts, upsertPeer } from "../tracker/peer-store.js";
 import { loadPromoPolicy } from "../lib/promo-policy.js";
 import { effectivePromoFor } from "../lib/promo.js";
+import { loadTrackerPolicy } from "../tracker/policy.js";
+import { identifyClient } from "../tracker/client-id.js";
 
 function failure(reason: string): Buffer {
   return encodeBencode({ "failure reason": reason });
@@ -61,7 +63,10 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
       if (!torrent) return reply.send(failure("torrent not found or not approved"));
 
       // 促销策略每次 announce 读一次：策略改动需要立即生效，不做进程内缓存。
-      const { policy: promoPolicy } = await loadPromoPolicy(db);
+      const [{ policy: promoPolicy }, { policy: trackerPolicy }] = await Promise.all([
+        loadPromoPolicy(db),
+        loadTrackerPolicy(db),
+      ]);
 
       const port = asInt(bufferToAscii(query.get("port")?.[0]));
       if (port <= 0 || port > 65535) return reply.send(failure("invalid port"));
@@ -90,6 +95,24 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
           left,
           seeder: left === 0,
         });
+      }
+
+      // announce 日志：默认关闭；开启时按保留期采样写入。
+      if (trackerPolicy.announce_log_enabled) {
+        await db
+          .insertInto("announce_logs")
+          .values({
+            user_id: Number(user.id),
+            torrent_id: Number(torrent.id),
+            event,
+            ip,
+            uploaded,
+            downloaded,
+            left_bytes: left,
+            client_name: identifyClient(peerIdHex).name,
+            created_at: now,
+          })
+          .execute();
       }
 
       await recordAnnounce(db, {

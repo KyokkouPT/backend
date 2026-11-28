@@ -82,6 +82,10 @@ export interface PeersTable {
   seeder: number;
   last_seen: number;
   created_at: number;
+  /** 从 peer_id 前缀识别的客户端名称，如 qBittorrent 4.6.2。 */
+  client_name: string | null;
+  /** 客户端家族，如 qbittorrent；用于统计与黑白名单。 */
+  client_family: string | null;
 }
 
 export interface TrackerSessionsTable {
@@ -281,6 +285,8 @@ export interface TorrentsTable {
   hot: Generated<number>;
   /** 热门来源：auto（定时重算）/ manual（人工）。 */
   hot_source: Generated<string>;
+  /** 死种标记时间；null 表示正常。 */
+  dead_at: number | null;
   seeders: number;
   leechers: number;
   completed: number;
@@ -315,6 +321,35 @@ export interface PromoPolicyTable {
   id: number;
   revision: number;
   policy_json: string;
+}
+
+export interface TrackerSettingsTable {
+  id: number;
+  revision: number;
+  policy_json: string;
+}
+
+export interface AnnounceLogsTable {
+  id: Generated<number>;
+  user_id: number | null;
+  torrent_id: number | null;
+  event: string | null;
+  ip: string | null;
+  uploaded: number;
+  downloaded: number;
+  left_bytes: number;
+  client_name: string | null;
+  created_at: number;
+}
+
+export interface TrackerUrlsTable {
+  id: Generated<number>;
+  url: string;
+  label: string | null;
+  protocol: string;
+  display_order: number;
+  enabled: number;
+  created_at: number;
 }
 
 export interface HotPolicyTable {
@@ -658,6 +693,9 @@ export interface Database {
   promo_events: PromoEventsTable;
   promo_policy: PromoPolicyTable;
   hot_policy: HotPolicyTable;
+  tracker_settings: TrackerSettingsTable;
+  announce_logs: AnnounceLogsTable;
+  tracker_urls: TrackerUrlsTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

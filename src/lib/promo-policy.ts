@@ -82,7 +82,8 @@ export async function savePromoPolicy(
       throw new PromoPolicyConflictError(current.revision);
     }
 
-    const next: PromoPolicy = { ...current.policy, ...patch };
+    // 写入时收敛越界值，不能只靠读取时纠偏（否则脏值会落库）。
+    const next = parsePolicy(JSON.stringify({ ...current.policy, ...patch }));
     const nextRevision = current.revision + 1;
 
     if (row) {

@@ -66,6 +66,7 @@ type StaffTorrentRow = {
   pin_note: string | null;
   anonymous: number;
   hot: number;
+  dead_at: number | null;
   delete_reason: string | null;
   section_config: string;
 };
@@ -93,6 +94,7 @@ const LIST_COLUMNS = [
   "t.pin_note as pin_note",
   "t.anonymous as anonymous",
   "t.hot as hot",
+  "t.dead_at as dead_at",
   "t.delete_reason as delete_reason",
   "t.deleted_at as deleted_at",
   "s.slug as section_slug",
@@ -159,6 +161,7 @@ function toItem(row: StaffTorrentRow) {
     pin_note: row.pin_note ?? null,
     anonymous: Number(row.anonymous ?? 0) === 1,
     hot: Number(row.hot ?? 0) === 1,
+    dead: row.dead_at !== null,
     deleted_at: row.deleted_at === null ? null : Number(row.deleted_at),
     delete_reason: row.delete_reason ?? null,
   };

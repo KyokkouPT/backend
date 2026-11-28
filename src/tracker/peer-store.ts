@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
 import type { TrackerPeer } from "./registry.js";
+import { identifyClient } from "./client-id.js";
 
 export type PeerUpsert = {
   torrentId: number;
@@ -33,6 +34,9 @@ function toPeer(row: {
 }
 
 export async function upsertPeer(db: Db, input: PeerUpsert): Promise<void> {
+  // 客户端识别是纯函数，放在最前面算一次，三个分支复用。
+  const client = identifyClient(input.peerIdHex);
+
   const existing = await db
     .selectFrom("peers")
     .select("id")
@@ -49,6 +53,9 @@ export async function upsertPeer(db: Db, input: PeerUpsert): Promise<void> {
         left_bytes: input.left,
         seeder: input.seeder ? 1 : 0,
         last_seen: input.lastSeen,
+        // 客户端信息来自 peer_id 前缀，每次 announce 重算以跟上版本升级。
+        client_name: client.name,
+        client_family: client.family,
       })
       .where("id", "=", existing.id)
       .execute();
@@ -67,6 +74,8 @@ export async function upsertPeer(db: Db, input: PeerUpsert): Promise<void> {
         seeder: input.seeder ? 1 : 0,
         last_seen: input.lastSeen,
         created_at: input.lastSeen,
+        client_name: client.name,
+        client_family: client.family,
       })
       .execute();
   } catch (error) {
@@ -81,6 +90,8 @@ export async function upsertPeer(db: Db, input: PeerUpsert): Promise<void> {
         left_bytes: input.left,
         seeder: input.seeder ? 1 : 0,
         last_seen: input.lastSeen,
+        client_name: client.name,
+        client_family: client.family,
       })
       .where("torrent_id", "=", input.torrentId)
       .where("user_id", "=", input.userId)

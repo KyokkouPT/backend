@@ -7,6 +7,7 @@ import { runBonusSettlement, runSeedPointsSettlement } from "./bonus.js";
 import { expireUserWarnings } from "./user-warnings.js";
 import { runPromoExpiry } from "./promo-expiry.js";
 import { recomputeHot } from "./hot.js";
+import { pruneAnnounceLogs, runDeadTorrentCleanup } from "../tracker/policy.js";
 import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
@@ -166,6 +167,11 @@ async function runJob(job: JobState): Promise<void> {
       // 热门按活跃度重算；策略关闭时只清 auto 标记，保留人工标记。
       const hot = await recomputeHot(db);
       if (hot.marked > 0 || hot.unmarked > 0) logger?.info(hot, "hot recomputed");
+      // Tracker 运营：死种清理与 announce 日志保留期清理（策略关闭时为空操作）。
+      const dead = await runDeadTorrentCleanup(db);
+      if (dead.marked > 0 || dead.deleted > 0) logger?.info(dead, "dead torrents processed");
+      const prunedLogs = await pruneAnnounceLogs(db);
+      if (prunedLogs > 0) logger?.info({ prunedLogs }, "announce logs pruned");
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

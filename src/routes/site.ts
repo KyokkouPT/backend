@@ -326,6 +326,7 @@ type HomeTorrentRow = {
   pin_note?: string | null;
   anonymous?: number | null;
   hot?: number | null;
+  dead_at?: number | null;
 };
 
 /**
@@ -357,6 +358,7 @@ async function loadHotTorrents(db: Db, viewerId: number | null): Promise<Torrent
       "t.pin_note as pin_note",
       "t.anonymous as anonymous",
       "t.hot as hot",
+      "t.dead_at as dead_at",
       "s.slug as section_slug",
       "s.name as section_name",
       "c.slug as category_slug",
@@ -366,6 +368,7 @@ async function loadHotTorrents(db: Db, viewerId: number | null): Promise<Torrent
     .where("t.status", "=", "approved")
     .where("t.deleted_at", "is", null)
     .where("t.hot", "=", 1)
+    .where("t.dead_at", "is", null)
     .orderBy("t.seeders", "desc")
     .limit(6)
     .execute();
@@ -396,6 +399,7 @@ async function loadLatestTorrents(db: Db, viewerId: number | null): Promise<Torr
       "t.pin_note as pin_note",
       "t.anonymous as anonymous",
       "t.hot as hot",
+      "t.dead_at as dead_at",
       "s.slug as section_slug",
       "s.name as section_name",
       "c.slug as category_slug",
@@ -462,6 +466,7 @@ async function hydrateSummaries(
         pin_note: row.pin_note ?? null,
         anonymous: Number(row.anonymous ?? 0),
         hot: Number(row.hot ?? 0),
+        dead_at: row.dead_at ?? null,
       } satisfies TorrentJoinRow,
       tagsByTorrent.get(id) ?? [],
       viewerId !== null && Number(row.uploader_id) === viewerId,
