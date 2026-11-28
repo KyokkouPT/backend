@@ -57,6 +57,9 @@ type SummaryRow = {
   category_slug: string;
   category_name: string;
   uploader_name: string | null;
+  pin_level: number;
+  pin_note: string | null;
+  anonymous: number;
 };
 
 const SUMMARY_COLUMNS = [
@@ -71,6 +74,9 @@ const SUMMARY_COLUMNS = [
   "t.completed as completed",
   "t.created_at as created_at",
   "t.meta_json as meta_json",
+  "t.pin_level as pin_level",
+  "t.pin_note as pin_note",
+  "t.anonymous as anonymous",
   "t.uploader_id as uploader_id",
   "s.slug as section_slug",
   "s.name as section_name",
@@ -110,6 +116,9 @@ function toSummary(
       category_name: row.category_name,
       uploader_id: row.uploader_id === null ? null : Number(row.uploader_id),
       uploader_name: row.uploader_name,
+      pin_level: Number(row.pin_level ?? 0),
+      pin_note: row.pin_note ?? null,
+      anonymous: Number(row.anonymous ?? 0),
     },
     tags,
     viewerId !== null && row.uploader_id !== null && Number(row.uploader_id) === viewerId,
@@ -203,7 +212,11 @@ export async function listTorrents(
       break;
     case "added_desc":
     default:
-      query = query.orderBy("t.created_at", "desc").orderBy("t.id", "desc");
+      // 置顶优先：2 级 > 1 级 > 不置顶，同级内按发布时间倒序。
+      query = query
+        .orderBy("t.pin_level", "desc")
+        .orderBy("t.created_at", "desc")
+        .orderBy("t.id", "desc");
       break;
   }
 

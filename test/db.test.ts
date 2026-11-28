@@ -69,6 +69,7 @@ describe("migrations", () => {
         { version: 39, name: "account_anonymization" },
         { version: 40, name: "torrent_field_numbers" },
         { version: 41, name: "promo_policy" },
+        { version: 42, name: "torrent_pin_anonymous" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

@@ -269,6 +269,14 @@ export interface TorrentsTable {
   promo_ends_at: number | null;
   /** 促销来源：torrent（手动）/ site（全站）/ auto（自动规则）；DB 默认 torrent。 */
   promo_source: Generated<string>;
+  /** 0 不置顶、1 一级、2 二级。 */
+  pin_level: Generated<number>;
+  /** 置顶说明，展示在列表里。 */
+  pin_note: string | null;
+  /** 匿名发布：列表与详情不暴露上传者。 */
+  anonymous: Generated<number>;
+  /** 软删除原因，恢复后仍保留痕迹。 */
+  delete_reason: string | null;
   seeders: number;
   leechers: number;
   completed: number;

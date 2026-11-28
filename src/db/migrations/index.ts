@@ -40,6 +40,7 @@ import { migration038 } from "./038_lifecycle_mail.js";
 import { migration039 } from "./039_account_anonymization.js";
 import { migration040 } from "./040_torrent_field_numbers.js";
 import { migration041 } from "./041_promo_policy.js";
+import { migration042 } from "./042_torrent_pin_anonymous.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -84,6 +85,7 @@ export const migrations: Migration[] = [
   migration039,
   migration040,
   migration041,
+  migration042,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

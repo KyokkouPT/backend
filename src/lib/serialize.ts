@@ -91,6 +91,9 @@ export type TorrentJoinRow = {
   category_name: string;
   uploader_id: number | null;
   uploader_name: string | null;
+  pin_level?: number | null;
+  pin_note?: string | null;
+  anonymous?: number | null;
 };
 
 /**
@@ -106,20 +109,26 @@ export function toTorrentSummary(
   effective: EffectivePromo = { promo: "none", source: "torrent", candidates: [] },
 ): TorrentSummary {
   const promo: Promo = PROMO_VALUES.has(row.promo) ? (row.promo as Promo) : "none";
+  const anonymous = Number(row.anonymous ?? 0) === 1;
 
   return {
     id: Number(row.id),
     name: row.name,
     section: { slug: row.section_slug, name: row.section_name },
     category: { slug: row.category_slug, name: row.category_name },
+    // 匿名发布时对外不暴露上传者身份；`owned` 仍按真实归属计算，
+    // 这样作者自己仍能看到「这是我发布的」并可以下载。
     uploader:
-      row.uploader_id !== null && row.uploader_name
+      !anonymous && row.uploader_id !== null && row.uploader_name
         ? { id: Number(row.uploader_id), name: row.uploader_name, hue: hueFor(row.uploader_name) }
         : null,
     size: Number(row.size),
     files_count: Number(row.files_count),
     promo,
     effective_promo: effective,
+    pin_level: Number(row.pin_level ?? 0),
+    pin_note: row.pin_note ?? null,
+    anonymous,
     zero_bonus: Number(row.zero_bonus) === 1,
     seeders: Number(row.seeders),
     leechers: Number(row.leechers),

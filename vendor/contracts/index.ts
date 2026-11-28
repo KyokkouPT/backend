@@ -85,6 +85,16 @@ export const PERMISSIONS = {
   classAutoPromote: "class.auto_promote",
   classAutoDemote: "class.auto_demote",
   userDonor: "user.donor",
+  // 种子级操作权限：这些是「能否做某类动作」的开关，
+  // 与 staff.review（能否进审核台）分开，便于只给运营一部分能力。
+  torrentUpload: "torrent.upload",
+  torrentEdit: "torrent.edit",
+  torrentDelete: "torrent.delete",
+  torrentPin: "torrent.pin",
+  torrentPromote: "torrent.promote",
+  torrentAnonymous: "torrent.anonymous",
+  torrentAutoApprove: "torrent.auto_approve",
+  torrentViewHidden: "torrent.view_hidden",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -423,6 +433,12 @@ export const torrentSummary = z.object({
   zero_bonus: z.boolean(),
   /** 计入实际生效的促销（含全站活动与自动规则）；`promo` 仍是单种设置值。 */
   effective_promo: effectivePromo,
+  /** 0 不置顶、1 一级、2 二级；列表按 2→1→0 排序。 */
+  pin_level: z.number().int(),
+  /** 置顶说明，未置顶时为 null。 */
+  pin_note: z.string().nullable(),
+  /** 匿名发布：此时 `uploader` 恒为 null。 */
+  anonymous: z.boolean(),
   owned: z.boolean(),
   download_url: z.string(),
 });
@@ -1324,6 +1340,12 @@ export const staffTorrentItem = z.object({
   created_at: z.number(),
   /** 促销到期时间；null 表示不过期。 */
   promo_ends_at: z.number().int().nullable(),
+  pin_level: z.number().int(),
+  pin_note: z.string().nullable(),
+  anonymous: z.boolean(),
+  /** 已软删除时的时间与原因；null 表示未删除。 */
+  deleted_at: z.number().int().nullable(),
+  delete_reason: z.string().nullable(),
 });
 export type StaffTorrentItem = z.infer<typeof staffTorrentItem>;
 
@@ -1365,8 +1387,24 @@ export const updateStaffTorrentBody = z.object({
   meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
   section: z.string().min(1).max(32).optional(),
   category: z.string().min(1).max(32).optional(),
+  /** 0 取消置顶、1 一级、2 二级。 */
+  pin_level: z.number().int().min(0).max(2).optional(),
+  /** 置顶说明；null 或空串表示清除。 */
+  pin_note: z.string().max(120).nullable().optional(),
+  anonymous: z.boolean().optional(),
 });
 export type UpdateStaffTorrentBody = z.infer<typeof updateStaffTorrentBody>;
+
+export const deleteStaffTorrentBody = z.object({
+  /** 删除原因，至少 2 个字，会通知发布者。 */
+  reason: z.string().min(2).max(500),
+});
+export type DeleteStaffTorrentBody = z.infer<typeof deleteStaffTorrentBody>;
+
+export const restoreStaffTorrentBody = z.object({
+  reason: z.string().max(500).optional(),
+});
+export type RestoreStaffTorrentBody = z.infer<typeof restoreStaffTorrentBody>;
 
 export const updateStaffTorrentResponse = z.object({
   ok: z.boolean(),

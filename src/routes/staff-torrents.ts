@@ -9,12 +9,15 @@ import {
   staffTorrentListResponse,
   updateStaffTorrentResponse,
   updateStaffTorrentBody,
+  deleteStaffTorrentBody,
+  restoreStaffTorrentBody,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { HttpProblem, badRequest, conflict, notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeFieldValue } from "../lib/torrent-fields.js";
+import { createNotification } from "../lib/notifications.js";
 import { hueFor, parseMeta } from "../lib/serialize.js";
 
 /**
@@ -55,6 +58,10 @@ type StaffTorrentRow = {
   category_name: string;
   uploader_name: string | null;
   promo_ends_at: number | null;
+  pin_level: number;
+  pin_note: string | null;
+  anonymous: number;
+  delete_reason: string | null;
   section_config: string;
 };
 
@@ -77,6 +84,10 @@ const LIST_COLUMNS = [
   "t.description as description",
   "t.meta_json as meta_json",
   "t.promo_ends_at as promo_ends_at",
+  "t.pin_level as pin_level",
+  "t.pin_note as pin_note",
+  "t.anonymous as anonymous",
+  "t.delete_reason as delete_reason",
   "t.deleted_at as deleted_at",
   "s.slug as section_slug",
   "s.name as section_name",
@@ -114,6 +125,8 @@ function toItem(row: StaffTorrentRow) {
     info_hash: row.info_hash,
     section: { slug: row.section_slug, name: row.section_name },
     category: { slug: row.category_slug, name: row.category_name },
+    // 匿名发布对外不暴露上传者；站务列表仍然显示真实发布者，
+    // 否则运营无法定位是谁上传的。所以这里按匿名与否区分。
     uploader:
       row.uploader_name === null || row.uploader_id === null
         ? null
@@ -128,6 +141,11 @@ function toItem(row: StaffTorrentRow) {
     completed: Number(row.completed),
     created_at: Number(row.created_at),
     promo_ends_at: row.promo_ends_at === null ? null : Number(row.promo_ends_at),
+    pin_level: Number(row.pin_level ?? 0),
+    pin_note: row.pin_note ?? null,
+    anonymous: Number(row.anonymous ?? 0) === 1,
+    deleted_at: row.deleted_at === null ? null : Number(row.deleted_at),
+    delete_reason: row.delete_reason ?? null,
   };
 }
 
@@ -152,9 +170,11 @@ type ListQuery = {
   cursor?: number;
   q?: string;
   section?: string;
+  /** pending / approved / rejected / deleted */
   status?: string;
   promo?: string;
   uploader?: string;
+  includeDeleted?: boolean;
 };
 
 function parseListQuery(query: Record<string, unknown>): ListQuery {
@@ -168,7 +188,8 @@ function parseListQuery(query: Record<string, unknown>): ListQuery {
     ...(cursor !== undefined ? { cursor: Math.trunc(cursor) } : {}),
     ...(firstString(query.q) ? { q: firstString(query.q) } : {}),
     ...(firstString(query.section) ? { section: firstString(query.section) } : {}),
-    ...(status && ["pending", "approved", "rejected"].includes(status) ? { status } : {}),
+    ...(status && ["pending", "approved", "rejected", "deleted"].includes(status) ? { status } : {}),
+    ...(firstString(query.include_deleted) === "1" ? { includeDeleted: true } : {}),
     ...(promoValue && (promo.options as readonly string[]).includes(promoValue)
       ? { promo: promoValue }
       : {}),
@@ -207,16 +228,23 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
       requirePermission(request, PERMISSIONS.staffReview);
       const filters = parseListQuery(request.query as Record<string, unknown>);
 
+      // 默认只看未删除的；status=deleted 或 include_deleted=1 时才包含已删除。
+      const includeDeleted = filters.status === "deleted" || filters.includeDeleted === true;
+
       let builder = db
         .selectFrom("torrents as t")
         .innerJoin("sections as s", "s.id", "t.section_id")
         .innerJoin("categories as c", "c.id", "t.category_id")
         .leftJoin("users as u", "u.id", "t.uploader_id")
-        .select(LIST_COLUMNS)
-        .where("t.deleted_at", "is", null);
+        .select(LIST_COLUMNS);
+
+      if (!includeDeleted) builder = builder.where("t.deleted_at", "is", null);
+      if (filters.status === "deleted") builder = builder.where("t.deleted_at", "is not", null);
 
       if (filters.section) builder = builder.where("s.slug", "=", filters.section);
-      if (filters.status) builder = builder.where("t.status", "=", filters.status);
+      if (filters.status && filters.status !== "deleted") {
+        builder = builder.where("t.status", "=", filters.status);
+      }
       if (filters.promo) builder = builder.where("t.promo", "=", filters.promo);
       if (filters.uploader) builder = builder.where("u.username", "=", filters.uploader);
       if (filters.q) {
@@ -237,10 +265,16 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
         .selectFrom("torrents as t")
         .innerJoin("sections as s", "s.id", "t.section_id")
         .leftJoin("users as u", "u.id", "t.uploader_id")
-        .select((eb) => eb.fn.countAll<number>().as("count"))
-        .where("t.deleted_at", "is", null);
+        .select((eb) => eb.fn.countAll<number>().as("count"));
+
+      if (!includeDeleted) countBuilder = countBuilder.where("t.deleted_at", "is", null);
+      if (filters.status === "deleted") {
+        countBuilder = countBuilder.where("t.deleted_at", "is not", null);
+      }
       if (filters.section) countBuilder = countBuilder.where("s.slug", "=", filters.section);
-      if (filters.status) countBuilder = countBuilder.where("t.status", "=", filters.status);
+      if (filters.status && filters.status !== "deleted") {
+        countBuilder = countBuilder.where("t.status", "=", filters.status);
+      }
       if (filters.promo) countBuilder = countBuilder.where("t.promo", "=", filters.promo);
       if (filters.uploader) countBuilder = countBuilder.where("u.username", "=", filters.uploader);
       if (filters.q) {
@@ -348,6 +382,34 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
         if (next !== current.promo_ends_at) {
           patch.promo_ends_at = next;
           changed.push("promo_ends_at");
+        }
+      }
+
+      // 权限先于「是否有变更」判断：否则把值设成与当前相同就能绕过权限检查。
+      if (body.pin_level !== undefined && !auth.permissions.includes(PERMISSIONS.torrentPin)) {
+        throw new HttpProblem(403, "forbidden", "没有置顶权限");
+      }
+      if (body.pin_level !== undefined && body.pin_level !== Number(current.pin_level)) {
+        patch.pin_level = body.pin_level;
+        changed.push("pin_level");
+      }
+
+      if (body.pin_note !== undefined) {
+        const next = body.pin_note === null || body.pin_note.trim() === "" ? null : body.pin_note.trim();
+        if (next !== current.pin_note) {
+          patch.pin_note = next;
+          changed.push("pin_note");
+        }
+      }
+
+      if (body.anonymous !== undefined && !auth.permissions.includes(PERMISSIONS.torrentAnonymous)) {
+        throw new HttpProblem(403, "forbidden", "没有匿名发布权限");
+      }
+      if (body.anonymous !== undefined) {
+        const next = body.anonymous ? 1 : 0;
+        if (next !== Number(current.anonymous)) {
+          patch.anonymous = next;
+          changed.push("anonymous");
         }
       }
 
@@ -516,6 +578,106 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
         changed,
         affects_traffic: changed.includes("promo"),
       });
+    });
+
+    /** 软删除：隐藏种子并通知发布者；数据保留，可恢复。 */
+    app.delete(`${API_PREFIX}/staff/torrents/:id`, async (request) => {
+      const auth = requirePermission(request, PERMISSIONS.torrentDelete);
+      assertCsrf(request, auth.session);
+
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("torrent_not_found", "种子不存在");
+
+      const body = parseOrThrow(deleteStaffTorrentBody, request.body ?? {});
+
+      const torrent = await db
+        .selectFrom("torrents")
+        .select(["id", "name", "uploader_id", "deleted_at"])
+        .where("id", "=", id)
+        .executeTakeFirst();
+      if (!torrent) throw notFound("torrent_not_found", "种子不存在");
+      if (torrent.deleted_at !== null) {
+        throw conflict("already_deleted", "该种子已被删除");
+      }
+
+      const now = Date.now();
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("torrents")
+          .set({ deleted_at: now, delete_reason: body.reason.trim() })
+          .where("id", "=", id)
+          .execute();
+
+        await trx
+          .insertInto("audit_logs")
+          .values({
+            actor_id: Number(auth.user.id),
+            action: "torrent.delete",
+            target_type: "torrent",
+            target_id: String(id),
+            detail_json: JSON.stringify({ reason: body.reason.trim() }),
+            ip: request.ip,
+            created_at: now,
+          })
+          .execute();
+      });
+
+      // 删除必须通知发布者，否则作者只会看到种子莫名消失。
+      await createNotification(db, {
+        userId: Number(torrent.uploader_id),
+        kind: "torrent",
+        title: "种子已被删除",
+        body: `「${torrent.name}」已被站务删除。原因：${body.reason.trim()}`,
+        linkUrl: null,
+      });
+
+      return { ok: true, deleted_at: now };
+    });
+
+    /** 恢复被软删除的种子。 */
+    app.post(`${API_PREFIX}/staff/torrents/:id/restore`, async (request) => {
+      const auth = requirePermission(request, PERMISSIONS.torrentDelete);
+      assertCsrf(request, auth.session);
+
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("torrent_not_found", "种子不存在");
+
+      const body = parseOrThrow(restoreStaffTorrentBody, request.body ?? {});
+
+      const torrent = await db
+        .selectFrom("torrents")
+        .select(["id", "name", "uploader_id", "deleted_at"])
+        .where("id", "=", id)
+        .executeTakeFirst();
+      if (!torrent) throw notFound("torrent_not_found", "种子不存在");
+      if (torrent.deleted_at === null) throw conflict("not_deleted", "该种子未被删除");
+
+      const now = Date.now();
+      await db.transaction().execute(async (trx) => {
+        await trx
+          .updateTable("torrents")
+          .set({ deleted_at: null, delete_reason: null })
+          .where("id", "=", id)
+          .execute();
+
+        await trx
+          .insertInto("audit_logs")
+          .values({
+            actor_id: Number(auth.user.id),
+            action: "torrent.restore",
+            target_type: "torrent",
+            target_id: String(id),
+            detail_json: JSON.stringify({
+              reason: body.reason?.trim() || null,
+              previous_reason: torrent.deleted_at === null ? null : undefined,
+            }),
+            ip: request.ip,
+            created_at: now,
+          })
+          .execute();
+      });
+
+      return { ok: true };
     });
 
     /**
