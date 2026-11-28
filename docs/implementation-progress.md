@@ -343,3 +343,19 @@
 - 截图：`_screenshots/d3-torrent-pin-anon.png`、`d3-browse-pinned.png`、`d3-torrent-anonymous.png`、`d3-delete-confirm.png`、`d3-deleted.png`、`d3-torrents-list.png`、`d3-torrent-edit-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 工具踩坑：React 受控 `checkbox`/`datetime-local`/`textarea` 用 `page.fill()` 或原生 setter 都不会触发 onChange，必须用 `page.click()` 走 CDP 真实输入事件。上一轮 D2 记录里说「原生 setter + input 事件可行」对 checkbox 不成立，此处更正。
 - 未做（留给 D3b/D3c）：自动热门、移动分区批量操作、技术信息/文件树/NFO/MediaInfo、多 Tracker URL、客户端策略、SeedBox、速度档、announce 日志、死种清理。
+
+## D3b 自动热门与批量移动分区（2026-11-28）
+
+- 提交：backend `3c9c432` + `2377dc4` / frontend `8167b99`。
+- 迁移043新增 `torrents.hot`、`torrents.hot_source`（auto/manual）、`hot_policy` 单行策略表（默认关闭）。
+- 热门判定口径 `seeders * 3 + completed`：做种数权重更高，避免只按下载完成数选出「下完就跑」的死种。排序在应用层做，跨库无需计算列。
+- 三条硬约束：人工标记（`hot_source = manual`）永不被自动重算覆盖；只处理 approved 且未删除的种子；策略关闭时只清 auto 标记。
+- `GET/PUT /api/v1/staff/hot-policy`（`staff.settings` + CSRF + revision 乐观锁）与 `POST /staff/hot-policy/recompute`（立即重算 + 写审计）；`PUT /staff/torrents/:id/hot` 人工标记需 `torrent.pin`。
+- 调度器在 warnings 任务里顺带重算热门（每 5 分钟）；`homeResponse` 新增 `hot` 列表，首页按需渲染「热门」板块，策略关闭时板块不出现。
+- 批量移动 `POST /staff/torrents/bulk-move`（`staff.settings`）：逐个处理而不是一条 UPDATE，因为换分区后必填字段会变，需要按目标分区校验；单条失败不影响其余，返回 `skipped` 与原因。
+- 测试：`test/hot-and-bulk.test.ts` 14 项，覆盖默认关闭、revision 冲突、评分排序与 max_marked、min_seeders 过滤、关闭时保留人工标记、自动不覆盖人工、接口权限/CSRF/409/重算审计、人工标记权限、首页 hot 列表、批量移动的必填字段跳过与分类归属校验。
+- Docker 后端 typecheck、46 文件 330 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-d3b.db`，原生 31151/31152，原站未触碰）：ego-browser 验证热门设置默认关闭、启用并放宽阈值后重算标记 5 个、首页出现「热门」板块与热门徽章、批量移动勾选 2 个后出现批量面板、移动到 ebook 时正确跳过缺「语言」的种子并显示原因、同分区移动成功 1 个、390px 无横向溢出。
+- **修掉一个 UX 缺陷**：批量移动成功后 `router.refresh()` 会重建组件，`moveResult` state 丢失，用户看不到操作结果。改为结果先写入 sessionStorage、挂载时读回并显示一次（不写进 URL，避免把操作结果塞进可分享链接），且结果面板不再依赖「有选中项」才显示。
+- 截图：`_screenshots/d3b-hot-default.png`、`d3b-hot-enabled.png`、`d3b-home-hot.png`、`d3b-bulk-selected.png`、`d3b-bulk-result.png`、`d3b-hot-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 未做（留给 D3c）：技术信息/文件树/NFO/MediaInfo、多 Tracker URL、客户端策略、SeedBox、速度档、announce 日志、死种清理。
