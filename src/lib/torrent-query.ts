@@ -60,6 +60,7 @@ type SummaryRow = {
   pin_level: number;
   pin_note: string | null;
   anonymous: number;
+  hot: number;
 };
 
 const SUMMARY_COLUMNS = [
@@ -77,6 +78,7 @@ const SUMMARY_COLUMNS = [
   "t.pin_level as pin_level",
   "t.pin_note as pin_note",
   "t.anonymous as anonymous",
+  "t.hot as hot",
   "t.uploader_id as uploader_id",
   "s.slug as section_slug",
   "s.name as section_name",
@@ -119,6 +121,7 @@ function toSummary(
       pin_level: Number(row.pin_level ?? 0),
       pin_note: row.pin_note ?? null,
       anonymous: Number(row.anonymous ?? 0),
+      hot: Number(row.hot ?? 0),
     },
     tags,
     viewerId !== null && row.uploader_id !== null && Number(row.uploader_id) === viewerId,

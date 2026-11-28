@@ -397,6 +397,63 @@ export const updatePromoPolicyBody = promoPolicy.partial().extend({
 });
 export type UpdatePromoPolicyBody = z.infer<typeof updatePromoPolicyBody>;
 
+/* ============================ 自动热门 ============================ */
+
+/**
+ * 自动热门策略。
+ *
+ * 判定口径用「种子活跃度」而不是裸下载量：下载完成多但无人做种的种子
+ * 对站点没价值，所以 seeders 权重更高。
+ *
+ * 默认关闭：热门标记会出现在列表里，属于运营决策。
+ */
+export const hotPolicy = z.object({
+  enabled: z.boolean(),
+  /** 参与评选的最小做种数，过滤掉死种。 */
+  min_seeders: z.number().int().min(0).max(100000),
+  /** 参与评选的最小完成数。 */
+  min_completed: z.number().int().min(0).max(10000000),
+  /** 最多标记多少个种子。 */
+  max_marked: z.number().int().min(1).max(200),
+  /** 只看最近多少天内发布的种子；0 表示不限时间。 */
+  within_days: z.number().int().min(0).max(3650),
+});
+export type HotPolicy = z.infer<typeof hotPolicy>;
+
+export const hotPolicyResponse = z.object({
+  policy: hotPolicy,
+  revision: z.number().int(),
+});
+export type HotPolicyResponse = z.infer<typeof hotPolicyResponse>;
+
+export const updateHotPolicyBody = hotPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdateHotPolicyBody = z.infer<typeof updateHotPolicyBody>;
+
+/** 手动改热门标记（自动规则之外的人工干预）。 */
+export const setTorrentHotBody = z.object({
+  hot: z.boolean(),
+});
+export type SetTorrentHotBody = z.infer<typeof setTorrentHotBody>;
+
+/* ============================ 批量移动分区 ============================ */
+
+export const bulkMoveBody = z.object({
+  /** 要移动的种子 ID，最多 200 条。 */
+  ids: z.array(z.number().int().positive()).min(1).max(200),
+  section: z.string().min(1).max(32),
+  category: z.string().min(1).max(32),
+});
+export type BulkMoveBody = z.infer<typeof bulkMoveBody>;
+
+export const bulkMoveResponse = z.object({
+  moved: z.number().int(),
+  /** 因字段校验失败而跳过的种子。 */
+  skipped: z.array(z.object({ id: z.number().int(), reason: z.string() })),
+});
+export type BulkMoveResponse = z.infer<typeof bulkMoveResponse>;
+
 /** 生效后的促销，供前端展示与测试断言。 */
 export const effectivePromo = z.object({
   promo,
@@ -439,6 +496,8 @@ export const torrentSummary = z.object({
   pin_note: z.string().nullable(),
   /** 匿名发布：此时 `uploader` 恒为 null。 */
   anonymous: z.boolean(),
+  /** 自动或手动标记的热门。 */
+  hot: z.boolean(),
   owned: z.boolean(),
   download_url: z.string(),
 });
@@ -478,6 +537,8 @@ export type HomeStats = z.infer<typeof homeStats>;
 export const homeResponse = z.object({
   stats: homeStats,
   latest: z.array(torrentSummary),
+  /** 热门种子；策略关闭时为空数组。 */
+  hot: z.array(torrentSummary),
   announcements: z.array(announcement),
   promos: z.array(promoEvent),
   my: z
@@ -1343,6 +1404,7 @@ export const staffTorrentItem = z.object({
   pin_level: z.number().int(),
   pin_note: z.string().nullable(),
   anonymous: z.boolean(),
+  hot: z.boolean(),
   /** 已软删除时的时间与原因；null 表示未删除。 */
   deleted_at: z.number().int().nullable(),
   delete_reason: z.string().nullable(),

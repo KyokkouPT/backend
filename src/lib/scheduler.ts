@@ -6,6 +6,7 @@ import { runClassRecalc } from "./class-recalc.js";
 import { runBonusSettlement, runSeedPointsSettlement } from "./bonus.js";
 import { expireUserWarnings } from "./user-warnings.js";
 import { runPromoExpiry } from "./promo-expiry.js";
+import { recomputeHot } from "./hot.js";
 import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
@@ -162,6 +163,9 @@ async function runJob(job: JobState): Promise<void> {
       if (promoExpiry.converted > 0 || promoExpiry.cleared > 0) {
         logger?.info(promoExpiry, "promo expiry processed");
       }
+      // 热门按活跃度重算；策略关闭时只清 auto 标记，保留人工标记。
+      const hot = await recomputeHot(db);
+      if (hot.marked > 0 || hot.unmarked > 0) logger?.info(hot, "hot recomputed");
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

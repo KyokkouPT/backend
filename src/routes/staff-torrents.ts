@@ -11,6 +11,9 @@ import {
   updateStaffTorrentBody,
   deleteStaffTorrentBody,
   restoreStaffTorrentBody,
+  setTorrentHotBody,
+  bulkMoveBody,
+  bulkMoveResponse,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
@@ -18,6 +21,7 @@ import { HttpProblem, badRequest, conflict, notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { normalizeFieldValue } from "../lib/torrent-fields.js";
 import { createNotification } from "../lib/notifications.js";
+import { setTorrentHot } from "../lib/hot.js";
 import { hueFor, parseMeta } from "../lib/serialize.js";
 
 /**
@@ -61,6 +65,7 @@ type StaffTorrentRow = {
   pin_level: number;
   pin_note: string | null;
   anonymous: number;
+  hot: number;
   delete_reason: string | null;
   section_config: string;
 };
@@ -87,6 +92,7 @@ const LIST_COLUMNS = [
   "t.pin_level as pin_level",
   "t.pin_note as pin_note",
   "t.anonymous as anonymous",
+  "t.hot as hot",
   "t.delete_reason as delete_reason",
   "t.deleted_at as deleted_at",
   "s.slug as section_slug",
@@ -100,6 +106,14 @@ const LIST_COLUMNS = [
 function requirePermission(request: FastifyRequest, permission: string) {
   const auth = requireAuth(request);
   if (!auth.permissions.includes(permission)) {
+    throw new HttpProblem(403, "forbidden", "没有权限");
+  }
+  return auth;
+}
+
+function requireSettings(request: FastifyRequest) {
+  const auth = requireAuth(request);
+  if (!auth.permissions.includes(PERMISSIONS.staffSettings)) {
     throw new HttpProblem(403, "forbidden", "没有权限");
   }
   return auth;
@@ -144,6 +158,7 @@ function toItem(row: StaffTorrentRow) {
     pin_level: Number(row.pin_level ?? 0),
     pin_note: row.pin_note ?? null,
     anonymous: Number(row.anonymous ?? 0) === 1,
+    hot: Number(row.hot ?? 0) === 1,
     deleted_at: row.deleted_at === null ? null : Number(row.deleted_at),
     delete_reason: row.delete_reason ?? null,
   };
@@ -690,6 +705,138 @@ export function staffTorrentRoutes(deps: { db: Db }): FastifyPluginAsync {
     app.get(`${API_PREFIX}/staff/torrents/promo-options`, async (request) => {
       requirePermission(request, PERMISSIONS.staffReview);
       return { options: promo.options };
+    });
+
+    /** 人工设置热门标记；自动重算不会覆盖 manual 来源。 */
+    app.put(`${API_PREFIX}/staff/torrents/:id/hot`, async (request) => {
+      const auth = requirePermission(request, PERMISSIONS.torrentPin);
+      assertCsrf(request, auth.session);
+
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("torrent_not_found", "种子不存在");
+
+      const body = parseOrThrow(setTorrentHotBody, request.body ?? {});
+
+      const torrent = await db
+        .selectFrom("torrents")
+        .select(["id", "deleted_at"])
+        .where("id", "=", id)
+        .executeTakeFirst();
+      if (!torrent) throw notFound("torrent_not_found", "种子不存在");
+      if (torrent.deleted_at !== null) {
+        throw conflict("torrent_deleted", "该种子已删除，请先恢复");
+      }
+
+      await setTorrentHot(db, id, body.hot);
+      await db
+        .insertInto("audit_logs")
+        .values({
+          actor_id: Number(auth.user.id),
+          action: "torrent.hot",
+          target_type: "torrent",
+          target_id: String(id),
+          detail_json: JSON.stringify({ hot: body.hot }),
+          ip: request.ip,
+          created_at: Date.now(),
+        })
+        .execute();
+
+      return { ok: true, hot: body.hot };
+    });
+
+    /**
+     * 批量移动分区。
+     *
+     * 逐个处理而不是一条 UPDATE：换分区后字段定义会变，
+     * 需要按新分区的必填字段校验；一条 SQL 无法表达这个语义。
+     * 单条失败不影响其余，结果里返回跳过原因。
+     */
+    app.post(`${API_PREFIX}/staff/torrents/bulk-move`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const body = parseOrThrow(bulkMoveBody, request.body ?? {});
+
+      const section = await db
+        .selectFrom("sections")
+        .select(["id", "slug", "config_json"])
+        .where("slug", "=", body.section)
+        .executeTakeFirst();
+      if (!section) throw badRequest("invalid_section", "分区不存在");
+
+      const category = await db
+        .selectFrom("categories")
+        .select(["id", "slug"])
+        .where("section_id", "=", section.id)
+        .where("slug", "=", body.category)
+        .executeTakeFirst();
+      if (!category) throw badRequest("invalid_category", "该分类不属于目标分区");
+
+      const targetFields = parseSectionFields(section.config_json).filter((field) => field.required);
+
+      const rows = await db
+        .selectFrom("torrents")
+        .select(["id", "name", "deleted_at", "meta_json"])
+        .where(
+          "id",
+          "in",
+          body.ids,
+        )
+        .execute();
+
+      const found = new Map(rows.map((row) => [Number(row.id), row]));
+      const skipped: { id: number; reason: string }[] = [];
+      let moved = 0;
+      const now = Date.now();
+
+      for (const id of body.ids) {
+        const row = found.get(id);
+        if (!row) {
+          skipped.push({ id, reason: "种子不存在" });
+          continue;
+        }
+        if (row.deleted_at !== null) {
+          skipped.push({ id, reason: "种子已删除" });
+          continue;
+        }
+
+        // 目标分区的必填字段必须已有值，否则移动后数据不完整。
+        const meta = parseMeta(row.meta_json);
+        const missing = targetFields.filter((field) => {
+          const value = meta[field.key];
+          return value === undefined || value === "";
+        });
+        if (missing.length > 0) {
+          skipped.push({
+            id,
+            reason: `缺少目标分区必填字段：${missing.map((field) => field.label).join("、")}`,
+          });
+          continue;
+        }
+
+        await db
+          .updateTable("torrents")
+          .set({ section_id: Number(section.id), category_id: Number(category.id) })
+          .where("id", "=", id)
+          .execute();
+        moved += 1;
+      }
+
+      if (moved > 0) {
+        await db
+          .insertInto("audit_logs")
+          .values({
+            actor_id: Number(auth.user.id),
+            action: "torrent.bulk_move",
+            target_type: "section",
+            target_id: `${body.section}/${body.category}`,
+            detail_json: JSON.stringify({ moved, skipped: skipped.length, ids: body.ids }),
+            ip: request.ip,
+            created_at: now,
+          })
+          .execute();
+      }
+
+      return bulkMoveResponse.parse({ moved, skipped });
     });
   };
 }

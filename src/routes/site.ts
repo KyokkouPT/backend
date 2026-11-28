@@ -302,6 +302,76 @@ async function loadHomeStats(db: Db): Promise<HomeStats> {
   };
 }
 
+/** 首页种子行的公共形状（最新/热门共用）。 */
+type HomeTorrentRow = {
+  id: number;
+  name: string;
+  size: number;
+  files_count: number;
+  promo: string;
+  zero_bonus: number;
+  seeders: number;
+  leechers: number;
+  completed: number;
+  created_at: number;
+  meta_json: string | null;
+  uploader_id: number | null;
+  section_slug: string;
+  section_name: string;
+  category_slug: string;
+  category_name: string;
+  uploader_name: string | null;
+  pin_level?: number | null;
+  pin_note?: string | null;
+  anonymous?: number | null;
+  hot?: number | null;
+};
+
+/**
+ * 热门种子。
+ *
+ * 只取 `hot = 1` 的种子，按做种数倒序；策略关闭时该列为空，
+ * 首页据此隐藏整个板块。
+ */
+async function loadHotTorrents(db: Db, viewerId: number | null): Promise<TorrentSummary[]> {
+  const rows = await db
+    .selectFrom("torrents as t")
+    .innerJoin("sections as s", "s.id", "t.section_id")
+    .innerJoin("categories as c", "c.id", "t.category_id")
+    .leftJoin("users as u", "u.id", "t.uploader_id")
+    .select([
+      "t.id as id",
+      "t.name as name",
+      "t.size as size",
+      "t.files_count as files_count",
+      "t.promo as promo",
+      "t.zero_bonus as zero_bonus",
+      "t.seeders as seeders",
+      "t.leechers as leechers",
+      "t.completed as completed",
+      "t.created_at as created_at",
+      "t.meta_json as meta_json",
+      "t.uploader_id as uploader_id",
+      "t.pin_level as pin_level",
+      "t.pin_note as pin_note",
+      "t.anonymous as anonymous",
+      "t.hot as hot",
+      "s.slug as section_slug",
+      "s.name as section_name",
+      "c.slug as category_slug",
+      "c.name as category_name",
+      "u.username as uploader_name",
+    ])
+    .where("t.status", "=", "approved")
+    .where("t.deleted_at", "is", null)
+    .where("t.hot", "=", 1)
+    .orderBy("t.seeders", "desc")
+    .limit(6)
+    .execute();
+
+  return hydrateSummaries(db, rows, viewerId);
+}
+
 async function loadLatestTorrents(db: Db, viewerId: number | null): Promise<TorrentSummary[]> {
   const rows = await db
     .selectFrom("torrents as t")
@@ -321,6 +391,10 @@ async function loadLatestTorrents(db: Db, viewerId: number | null): Promise<Torr
       "t.created_at as created_at",
       "t.meta_json as meta_json",
       "t.uploader_id as uploader_id",
+      "t.pin_level as pin_level",
+      "t.pin_note as pin_note",
+      "t.anonymous as anonymous",
+      "t.hot as hot",
       "s.slug as section_slug",
       "s.name as section_name",
       "c.slug as category_slug",
@@ -329,10 +403,20 @@ async function loadLatestTorrents(db: Db, viewerId: number | null): Promise<Torr
     ])
     .where("t.status", "=", "approved")
     .where("t.deleted_at", "is", null)
+    .orderBy("t.pin_level", "desc")
     .orderBy("t.created_at", "desc")
     .limit(8)
     .execute();
 
+  return hydrateSummaries(db, rows, viewerId);
+}
+
+/** 把首页用的种子行补上标签后转成摘要；最新与热门共用。 */
+async function hydrateSummaries(
+  db: Db,
+  rows: HomeTorrentRow[],
+  viewerId: number | null,
+): Promise<TorrentSummary[]> {
   const ids = rows.map((row) => Number(row.id));
   const tagRows =
     ids.length > 0
@@ -373,6 +457,10 @@ async function loadLatestTorrents(db: Db, viewerId: number | null): Promise<Torr
         category_name: row.category_name,
         uploader_id: row.uploader_id === null ? null : Number(row.uploader_id),
         uploader_name: row.uploader_name,
+        pin_level: Number(row.pin_level ?? 0),
+        pin_note: row.pin_note ?? null,
+        anonymous: Number(row.anonymous ?? 0),
+        hot: Number(row.hot ?? 0),
       } satisfies TorrentJoinRow,
       tagsByTorrent.get(id) ?? [],
       viewerId !== null && Number(row.uploader_id) === viewerId,
@@ -466,9 +554,10 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
     });
 
     app.get(`${API_PREFIX}/home`, async (request) => {
-      const [stats, latest, announcements, promos] = await Promise.all([
+      const [stats, latest, hot, announcements, promos] = await Promise.all([
         loadHomeStats(db),
         loadLatestTorrents(db, request.auth ? Number(request.auth.user.id) : null),
+        loadHotTorrents(db, request.auth ? Number(request.auth.user.id) : null),
         loadAnnouncements(db),
         loadPromos(db),
       ]);
@@ -476,6 +565,7 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
       return homeResponse.parse({
         stats,
         latest,
+        hot,
         announcements,
         promos,
         my: request.auth

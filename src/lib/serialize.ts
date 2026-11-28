@@ -94,6 +94,7 @@ export type TorrentJoinRow = {
   pin_level?: number | null;
   pin_note?: string | null;
   anonymous?: number | null;
+  hot?: number | null;
 };
 
 /**
@@ -129,6 +130,7 @@ export function toTorrentSummary(
     pin_level: Number(row.pin_level ?? 0),
     pin_note: row.pin_note ?? null,
     anonymous,
+    hot: Number(row.hot ?? 0) === 1,
     zero_bonus: Number(row.zero_bonus) === 1,
     seeders: Number(row.seeders),
     leechers: Number(row.leechers),

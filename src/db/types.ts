@@ -277,6 +277,10 @@ export interface TorrentsTable {
   anonymous: Generated<number>;
   /** 软删除原因，恢复后仍保留痕迹。 */
   delete_reason: string | null;
+  /** 热门标记；自动重算与人工干预都写这里。 */
+  hot: Generated<number>;
+  /** 热门来源：auto（定时重算）/ manual（人工）。 */
+  hot_source: Generated<string>;
   seeders: number;
   leechers: number;
   completed: number;
@@ -308,6 +312,12 @@ export interface TorrentFieldValuesTable {
 }
 
 export interface PromoPolicyTable {
+  id: number;
+  revision: number;
+  policy_json: string;
+}
+
+export interface HotPolicyTable {
   id: number;
   revision: number;
   policy_json: string;
@@ -647,6 +657,7 @@ export interface Database {
   torrent_tags: TorrentTagsTable;
   promo_events: PromoEventsTable;
   promo_policy: PromoPolicyTable;
+  hot_policy: HotPolicyTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

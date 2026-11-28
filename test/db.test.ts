@@ -70,6 +70,7 @@ describe("migrations", () => {
         { version: 40, name: "torrent_field_numbers" },
         { version: 41, name: "promo_policy" },
         { version: 42, name: "torrent_pin_anonymous" },
+        { version: 43, name: "torrent_hot" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();
