@@ -359,3 +359,21 @@
 - **修掉一个 UX 缺陷**：批量移动成功后 `router.refresh()` 会重建组件，`moveResult` state 丢失，用户看不到操作结果。改为结果先写入 sessionStorage、挂载时读回并显示一次（不写进 URL，避免把操作结果塞进可分享链接），且结果面板不再依赖「有选中项」才显示。
 - 截图：`_screenshots/d3b-hot-default.png`、`d3b-hot-enabled.png`、`d3b-home-hot.png`、`d3b-bulk-selected.png`、`d3b-bulk-result.png`、`d3b-hot-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 未做（留给 D3c）：技术信息/文件树/NFO/MediaInfo、多 Tracker URL、客户端策略、SeedBox、速度档、announce 日志、死种清理。
+
+## D3c Tracker 运营：客户端识别、announce 日志、死种清理、多 Tracker（2026-11-28）
+
+- 提交：backend `030c0d0` + `49fd1ca` / frontend `e666a7a`。D 阶段至此完成。
+- 迁移044新增 `peers.client_name/client_family`、`torrents.dead_at`、`announce_logs`、`tracker_urls`、`tracker_settings`（策略默认全关）。
+- `src/tracker/client-id.ts`：从 peer_id 十六进制前缀识别客户端（qBittorrent/Transmission/Deluge/uTorrent/KTorrent/rtorrent 等），并解出版本号。**识别不出返回 unknown，不猜测**。输入按原始字节处理，不做 UTF-8 解码。
+- 客户端信息在 `upsertPeer` 三个分支（更新/插入/并发冲突回退）都会写入，版本升级后下次 announce 即刷新。
+- announce 日志默认关闭；开启后按 `announce_log_retention_days` 保留，由定时任务清理。热路径写库开销大，所以不在默认开启。
+- 死种清理：判定 `seeders=0` 且 `leechers<=dead_min_seeders` 且发布时间早于 `dead_after_days`；`mark` 只打标记（列表显示「死种」仍可见），`delete` 走软删除（可恢复），都写审计。热门列表已排除死种。
+- 多 Tracker 地址：`GET/POST/PUT/DELETE /staff/tracker-urls` + 公开 `GET /api/v1/tracker-urls`（只返回启用的）。协议只允许 http/https/udp，URL 唯一。
+- 新增 `GET /staff/client-stats`（按家族聚合，leechers = peers − seeders）与 `GET /staff/announce-logs`（游标分页）。
+- **修掉一个跨模块缺陷**：策略保存原先直接 `{...current, ...patch}` 合并，越界值会真的落库（只有读取时才纠偏）。`tracker/policy.ts`、`lib/hot.ts`、`lib/promo-policy.ts` 三处统一改为写入时也走 `parsePolicy` 收敛。这是写 D3c 测试时发现的，D2/D3b 的代码同样受影响。
+- 测试：`test/tracker-ops.test.ts` 18 项，覆盖客户端识别（含 unknown 不猜测）、策略默认值与 revision 冲突、越界值收敛、死种 mark/delete 两种处理、有做种不清理、重复不重复处理、日志保留期清理、接口权限/CSRF/409、Tracker 地址创建去重协议校验上下线删除、客户端统计聚合、announce 日志分页与权限、announce 写入客户端信息。
+- Docker 后端 typecheck、47 文件 348 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-d3c.db`，原生 31161/31162，原站未触碰）：ego-browser 验证页面五个板块齐全且默认全关、添加备用 Tracker 地址后列表与公开接口都可见、死种清理 `marked 1` 且浏览页出现死种徽章、真实 announce（手工构造原始字节 query）后日志与客户端统计都显示 `qBittorrent 4.6`、390px 无横向溢出。
+- 截图：`_screenshots/d3c-tracker-default.png`、`d3c-tracker-url.png`、`d3c-dead-cleanup.png`、`d3c-browse-dead.png`、`d3c-tracker-with-data.png`、`d3c-tracker-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 工具踩坑（再次确认）：React 受控输入必须用 `page.keyboard.type()` 或 `page.click()` 触发真实输入事件；`page.fill()` 与原生 value setter 对受控组件都不生效。
+- D 阶段未做：技术信息/文件树/NFO/MediaInfo 展示、SeedBox、上传/下载速度档、客户端黑白名单（当前只做识别与统计，未做拦截）。
