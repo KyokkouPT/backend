@@ -323,6 +323,25 @@ export interface PromoPolicyTable {
   policy_json: string;
 }
 
+export interface CheckinPolicyTable {
+  id: number;
+  revision: number;
+  policy_json: string;
+}
+
+export interface CheckinRecordsTable {
+  id: Generated<number>;
+  user_id: number;
+  /** 基准时区下的 YYYY-MM-DD。 */
+  day: string;
+  reward: number;
+  streak: number;
+  streak_bonus: number;
+  /** 1 表示这条记录是补签产生的。 */
+  makeup: number;
+  created_at: number;
+}
+
 export interface TrackerSettingsTable {
   id: number;
   revision: number;
@@ -696,6 +715,8 @@ export interface Database {
   tracker_settings: TrackerSettingsTable;
   announce_logs: AnnounceLogsTable;
   tracker_urls: TrackerUrlsTable;
+  checkin_policy: CheckinPolicyTable;
+  checkin_records: CheckinRecordsTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

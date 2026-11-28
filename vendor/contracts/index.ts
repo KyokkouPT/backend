@@ -437,6 +437,84 @@ export const setTorrentHotBody = z.object({
 });
 export type SetTorrentHotBody = z.infer<typeof setTorrentHotBody>;
 
+/* ============================ 每日签到 ============================ */
+
+/**
+ * 签到策略。
+ *
+ * 默认关闭：签到会发魔力值，属于经济策略。
+ *
+ * 奖励模型：首日 `base_reward`，连续每天递增 `increment`，上限 `max_reward`；
+ * 断签重置为 base。另有连续天数阶梯，达到 `streak_days` 当天额外给 `bonus`。
+ */
+export const checkinPolicy = z.object({
+  enabled: z.boolean(),
+  /** 首日/断签后第一天的奖励。 */
+  base_reward: z.number().min(0).max(100000),
+  /** 连续签到每天在基础奖励上递增的数值。 */
+  increment: z.number().min(0).max(10000),
+  /** 单日奖励上限。 */
+  max_reward: z.number().min(0).max(100000),
+  /** 签到基准时区偏移（分钟）；默认东八区 480。 */
+  timezone_offset_minutes: z.number().int().min(-720).max(840),
+  /** 补签卡单价（魔力值）；0 表示不支持补签。 */
+  makeup_price: z.number().min(0).max(100000),
+  /** 阶梯奖励：连续 N 天额外奖励。 */
+  streak_bonuses: z.array(
+    z.object({
+      days: z.number().int().min(1).max(3650),
+      bonus: z.number().min(0).max(1000000),
+    }),
+  ).max(20),
+});
+export type CheckinPolicy = z.infer<typeof checkinPolicy>;
+
+export const checkinPolicyResponse = z.object({
+  policy: checkinPolicy,
+  revision: z.number().int(),
+});
+export type CheckinPolicyResponse = z.infer<typeof checkinPolicyResponse>;
+
+export const updateCheckinPolicyBody = checkinPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdateCheckinPolicyBody = z.infer<typeof updateCheckinPolicyBody>;
+
+/** 今日签到状态，供前端渲染按钮与日历。 */
+export const checkinStatus = z.object({
+  /** 策略是否启用；关闭时前端隐藏入口。 */
+  enabled: z.boolean(),
+  /** 今天是否已签到。 */
+  checked_in_today: z.boolean(),
+  /** 当前连续天数（含今天，若已签到）。 */
+  streak: z.number().int(),
+  /** 今天签到可得（或已得）的奖励。 */
+  today_reward: z.number(),
+  /** 明天签到可得的奖励，用于「连续会有更多」的提示。 */
+  next_reward: z.number(),
+  /** 最近 30 天的签到日期，YYYY-MM-DD，按本地基准时区。 */
+  recent_days: z.array(z.object({ date: z.string(), reward: z.number() })),
+  /** 补签是否可用及价格。 */
+  makeup: z.object({ available: z.boolean(), price: z.number() }),
+});
+export type CheckinStatus = z.infer<typeof checkinStatus>;
+
+export const checkinResponse = z.object({
+  ok: z.boolean(),
+  reward: z.number(),
+  streak: z.number().int(),
+  balance: z.number(),
+  /** 命中的阶梯奖励，没有则为 0。 */
+  streak_bonus: z.number(),
+});
+export type CheckinResponse = z.infer<typeof checkinResponse>;
+
+export const checkinMakeupBody = z.object({
+  /** 要补签的日期 YYYY-MM-DD。 */
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+export type CheckinMakeupBody = z.infer<typeof checkinMakeupBody>;
+
 /* ============================ Tracker 运营 ============================ */
 
 export const trackerPolicy = z.object({

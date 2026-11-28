@@ -43,6 +43,7 @@ import { migration041 } from "./041_promo_policy.js";
 import { migration042 } from "./042_torrent_pin_anonymous.js";
 import { migration043 } from "./043_torrent_hot.js";
 import { migration044 } from "./044_tracker_observability.js";
+import { migration045 } from "./045_checkin.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -90,6 +91,7 @@ export const migrations: Migration[] = [
   migration042,
   migration043,
   migration044,
+  migration045,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

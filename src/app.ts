@@ -34,6 +34,7 @@ import { staffTorrentRoutes } from "./routes/staff-torrents.js";
 import { promoRoutes } from "./routes/promo.js";
 import { hotRoutes } from "./routes/hot.js";
 import { trackerOpsRoutes } from "./routes/tracker-ops.js";
+import { checkinRoutes } from "./routes/checkin.js";
 import { setupRoutes } from "./routes/setup.js";
 import { downloadRulesRoutes } from "./routes/download-rules.js";
 import { loginSecurityRoutes } from "./routes/login-security.js";
@@ -143,6 +144,7 @@ export function buildApp(deps: AppDeps, options: FastifyServerOptions = {}): Fas
   app.register(promoRoutes({ db: deps.db }));
   app.register(hotRoutes({ db: deps.db }));
   app.register(trackerOpsRoutes({ db: deps.db }));
+  app.register(checkinRoutes({ db: deps.db }));
   app.register(setupRoutes(deps));
   app.register(downloadRulesRoutes(deps));
   app.register(loginSecurityRoutes(deps));
