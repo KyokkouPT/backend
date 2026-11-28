@@ -166,6 +166,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
                 { key: "staff-promo", href: "/staff/promo", label: "促销设置", icon: "sparkles" },
                 { key: "staff-hot", href: "/staff/hot", label: "热门设置", icon: "trophy" },
                 { key: "staff-tracker", href: "/staff/tracker", label: "Tracker 运营", icon: "activity" },
+                { key: "staff-checkin", href: "/staff/checkin", label: "签到设置", icon: "calendar-check" },
                 { key: "staff-sections", href: "/staff/sections", label: "分区", icon: "layers" },
               ]
             : []),
