@@ -555,3 +555,39 @@
 - 截图：`_screenshots/transfer-with-file.png`、`transfer-with-file-mobile.png`、`bbcode-rendered.png`。
   **当前模型不支持读图，截图未做视觉复核**。
 - 未做：反向生成转种链接（导出按钮/复制按钮）、`[img]` 走图床转存、BBCode 之外的第三方格式（如 HTML 简介）。
+
+## E4 好友与屏蔽（2026-11-29）
+
+- 提交：backend `a42214c` / frontend `ce240a6`。
+- 迁移049新增 `friendships`（requester/addressee + `pending`/`accepted`，`(requester, addressee)` 唯一）
+  与 `user_blocks`（单向屏蔽，`(blocker, blocked)` 唯一）。
+- **好友关系只存一行**，不做双向各存一行：双向写会在并发下留下「半条关系」。
+  「我的好友」从两个方向查再合并去重。
+- 状态机单向推进：`none → pending_out（对方视角 pending_in）→ friends`。
+  反向申请不自动接受，返回 409 `request_incoming` 提示去申请列表确认 —— 自动接受等于替用户做决定。
+- 删除入口统一：删好友 / 取消自己发出的申请 / 拒绝收到的申请走同一个 `DELETE`。
+  不存在关系时幂等返回。
+- **屏蔽是单向的，且会终止既有关系**：屏蔽时在同一事务里删除两边的好友与待处理申请。
+- **隐私语义**：被任意一方屏蔽时，双方在对方视角下「不存在」——
+  主页、`/users/id/:id`、`/users/:id/clients`（IP/客户端信息）一律 404。
+  不是隐藏按钮，避免通过主页存在性反推「我被谁拉黑了」。匿名访问不受影响。
+- 接口：`GET/POST /users/:name/friendship`、`POST /users/:name/friendship/accept`、
+  `DELETE /users/:name/friendship`、`POST/DELETE /users/:name/block`、`GET /users/:name/friendship`、
+  `GET /me/friends`。全部只需登录 + CSRF。
+- 测试：`test/friends.test.ts` 16 项，覆盖申请→接受→互为好友（并断言只存一行）、
+  重复申请/已是好友/反向待确认三种拒绝、加自己与不存在用户、删除幂等、取消申请、
+  屏蔽终止好友并能重新申请、屏蔽后双向不可申请、屏蔽/解除幂等、不能屏蔽自己、黑名单列表、
+  主页 404 双向与匿名不受影响、接口全流程、CSRF/401。
+- **修掉一个 UX 缺陷**：屏蔽成功后 `router.refresh()` 会让当前主页立刻 404（隐私语义是双向的），
+  用户被踢到一个 404 页且无法就地解除屏蔽。改为屏蔽成功后跳转 `/me/friends`，
+  在黑名单里解除 —— 行为与「屏蔽后互相不可见」的语义一致。
+- Docker 后端 typecheck、52 文件 435 测试（含 MySQL/MariaDB/PostgreSQL 真实执行）、build 通过；
+  前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-e4.db`，原生 31211/31212，原站未触碰）：ego-browser 验证
+  用户主页出现「加好友」→ 点后变「已发出申请/取消申请」→ 好友页四个板块齐全且出现发出的申请
+  → 对方好友页出现收到的申请并接受 → 双方成为好友 → 屏蔽后跳转 `/me/friends` 且黑名单出现该用户
+  → 被屏蔽者访问对方主页得到「页面不存在」→ 解除屏蔽后黑名单恢复为空 → 390px 无横向溢出。
+- 截图：`_screenshots/e4-friend-requested.png`、`e4-friend-accepted.png`、`e4-blocked.png`、
+  `e4-blocked-404.png`、`e4-friends-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 未做：好友动态/时间线、好友分组、屏蔽的连带效果（评论/私信在 F 阶段实现后再接入）、
+  好友数量上限、好友专属可见内容（目前只做主页可见性）。
