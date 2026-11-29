@@ -10,6 +10,8 @@ import {
 function context(overrides: {
   isDonor?: boolean;
   seeders?: number;
+  haremCount?: number;
+  haremSeeding?: number;
   torrents?: { id: number; sizeBytes: number; ageWeeks: number; seeders: number; zeroBonus?: boolean }[];
 } = {}) {
   const torrents = (overrides.torrents ?? [
@@ -35,6 +37,8 @@ function context(overrides: {
       hour: 12,
       dayOfWeek: 1,
       userId: 1,
+      haremCount: overrides.haremCount ?? 0,
+      haremSeeding: overrides.haremSeeding ?? 0,
     },
     torrents,
   };
@@ -48,6 +52,13 @@ describe("bonus formula", () => {
     );
     expect(result.result).toBe(1); // a = 0；4^2 % 5 = 1
     expect(result.variables.a).toBe(0);
+  });
+
+  it("exposes harem_count / harem_seeding for invite bonus formulas", () => {
+    const formula = "result = harem_count * 10 + harem_seeding";
+    expect(evaluateFormula(formula, context({ haremCount: 3, haremSeeding: 2 })).result).toBe(32);
+    // 默认是 0，不会给没邀请过人的用户凭空加成
+    expect(evaluateFormula(formula, context()).result).toBe(0);
   });
 
   it("treats a missing result as zero with a warning", () => {

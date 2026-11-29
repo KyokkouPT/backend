@@ -29,6 +29,10 @@ export type FormulaUserMetrics = {
   hour: number;
   dayOfWeek: number;
   userId: number;
+  /** 我邀请来且状态 active 的用户数（后宫总数）。 */
+  haremCount: number;
+  /** 其中当前有在保种的用户数（真正产生「后宫加成」的那部分）。 */
+  haremSeeding: number;
 };
 
 export type FormulaContext = {
@@ -99,6 +103,8 @@ const USER_METRICS = new Set([
   "hour",
   "day_of_week",
   "user_id",
+  "harem_count",
+  "harem_seeding",
 ]);
 
 const TORRENT_METRICS = new Set([
@@ -594,6 +600,8 @@ function emptyScope(): EvalScope {
       hour: 0,
       dayOfWeek: 0,
       userId: 0,
+      haremCount: 0,
+      haremSeeding: 0,
     },
   };
 }
@@ -657,6 +665,10 @@ function evalUser(metric: string, user: FormulaUserMetrics): number {
       return user.dayOfWeek;
     case "user_id":
       return user.userId;
+    case "harem_count":
+      return user.haremCount;
+    case "harem_seeding":
+      return user.haremSeeding;
     default:
       return 0;
   }
@@ -887,7 +899,9 @@ export function sampleFormula(source: string): FormulaEvaluation {
       isDonor: false,
       hour: 12,
       dayOfWeek: 1,
-      userId: 1,
+      userId: 0,
+      haremCount: 0,
+      haremSeeding: 0,
     },
     torrents,
   });

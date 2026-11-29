@@ -754,3 +754,37 @@ DSL 灵活但学习成本高：不懂表达式的站长只能一直用默认公�
   ego-browser 走通「选简单线性 → 套用（提示未保存）→ 校验并预览（1 魔力值/小时）→ 保存」，
   `site_settings.bonus.formula` 落库为该预设文本。
   截图 `_screenshots/e6-presets.png`、`e6-presets-applied.png`（未做视觉复核）。
+
+## E6-b · 后宫加成（邀请奖励，schema 未变，仍为 50）
+
+### 缺口
+docs/29 §13.7 的差距表里，「后宫加成 `harem_addition`」标为 ❌：KyokkouPT 有邀请系统，
+但**邀请来的人对邀请人没有任何返利**，邀请纯靠"做善事"。
+
+### 做法：不给 DSL 加新语法，只加两个变量
+GNexusPHP 是在固定公式里加 `harem_addition` 常量。本项目是 DSL，所以正确做法是
+**把"后宫现状"暴露成变量**，让站长自己在公式里写加乘：
+
+```text
+harem_count    我邀请来且状态 active 的用户数
+harem_seeding  其中当前有在保种的用户数
+
+result = result * (1 + 0.05 * harem_seeding)
+```
+
+- `FormulaUserMetrics` 增加 `haremCount` / `haremSeeding`，加入 `USER_METRICS` 白名单与求值分支。
+- `loadBonusContexts` 增加**两次批量聚合**（不是逐用户查）：
+  `users where invited_by in (...) and status='active'` 分组计数；
+  再 join `snatches` 统计其中在保种的人数（`count(distinct user_id)`）。
+- **用 `harem_seeding` 而不是 `harem_count` 做返利**：空号/已停用账号不该产生收益。
+  文档里明确写了这个建议。
+- 不做「按邀请人数自动加魔力」的隐式逻辑 —— 那会和自定义公式打架。
+
+### 验收
+- 测试：`bonus-formula.test.ts` 增加变量求值用例（默认 0，不会凭空加成）；
+  `bonus-settlement.test.ts` 增加集成用例（造 2 个被邀请用户，1 个在保种 →
+  `haremCount=2 / haremSeeding=1`；停用其中一个后 `haremCount=1`；
+  公式 `harem_count * 5` 在无邀请时结算为 0）。
+- 四库矩阵 54 文件 486 测试通过；前端 typecheck + build 通过；
+  DSL 编辑器的快捷插入按钮增加 `harem_count` / `harem_seeding`。
+- `docs/22-bonus-formula-dsl.md` §2.3 补充两个变量与推荐写法。

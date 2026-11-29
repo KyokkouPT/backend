@@ -105,6 +105,8 @@ export async function runBonusSettlement(
         hour: 0,
         dayOfWeek: 0,
         userId: 0,
+        haremCount: 0,
+        haremSeeding: 0,
       },
       torrents: [],
     });
@@ -257,6 +259,8 @@ export async function runSeedPointsSettlement(
         hour: 0,
         dayOfWeek: 0,
         userId: 0,
+        haremCount: 0,
+        haremSeeding: 0,
       },
       torrents: [],
     });

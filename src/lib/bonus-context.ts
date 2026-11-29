@@ -43,6 +43,9 @@ function userMetrics(user: UserBatchRow, isDonor: boolean, now: number): Formula
     hour: new Date(now).getHours(),
     dayOfWeek: new Date(now).getDay(),
     userId: Number(user.id),
+    // 由调用方批量填充（要额外两次聚合查询，不能放在单用户构造里）。
+    haremCount: 0,
+    haremSeeding: 0,
   };
 }
 
@@ -58,7 +61,7 @@ export async function loadBonusContexts(
   const output = new Map<number, BonusUserContext>();
   if (userIds.length === 0) return output;
 
-  const [users, torrentRows, overrideRows, classRows] = await Promise.all([
+  const [users, torrentRows, overrideRows, classRows, haremRows, haremSeedingRows] = await Promise.all([
     db
       .selectFrom("users")
       .select([
@@ -98,7 +101,36 @@ export async function loadBonusContexts(
       .where("user_id", "in", userIds)
       .execute(),
     db.selectFrom("classes").selectAll().execute(),
+    // 后宫总数：我邀请来、且仍然 active 的用户。
+    db
+      .selectFrom("users")
+      .select(["invited_by as inviter", (eb) => eb.fn.countAll<number>().as("count")])
+      .where("invited_by", "in", userIds)
+      .where("status", "=", "active")
+      .groupBy("invited_by")
+      .execute(),
+    // 后宫加成只算「邀请来的人正在保种」的那部分，避免空号也吃加成。
+    db
+      .selectFrom("users as u")
+      .innerJoin("snatches as sn", "sn.user_id", "u.id")
+      .select(["u.invited_by as inviter", (eb) => eb.fn.count<number>("u.id").distinct().as("count")])
+      .where("u.invited_by", "in", userIds)
+      .where("u.status", "=", "active")
+      .where("sn.status", "=", "seeding")
+      .groupBy("u.invited_by")
+      .execute(),
   ]);
+
+  const haremCountBy = new Map(
+    haremRows
+      .filter((row) => row.inviter !== null)
+      .map((row) => [Number(row.inviter), Number(row.count)]),
+  );
+  const haremSeedingBy = new Map(
+    haremSeedingRows
+      .filter((row) => row.inviter !== null)
+      .map((row) => [Number(row.inviter), Number(row.count)]),
+  );
 
   const classById = new Map<number, ClassRow>(classRows.map((row) => [Number(row.id), row]));
   const overridesByUser = new Map<number, OverrideBatchRow[]>();
@@ -140,6 +172,8 @@ export async function loadBonusContexts(
     metrics.totalBytes = totalBytes;
     metrics.totalGb = totalBytes / 1024 ** 3;
     metrics.avgSizeGb = userTorrents.length > 0 ? metrics.totalGb / userTorrents.length : 0;
+    metrics.haremCount = haremCountBy.get(id) ?? 0;
+    metrics.haremSeeding = haremSeedingBy.get(id) ?? 0;
     output.set(id, {
       id,
       username: user.username,

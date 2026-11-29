@@ -159,3 +159,103 @@ describe("bonus settlement", () => {
     void userBonus;
   });
 });
+
+describe("后宫加成（邀请奖励）", () => {
+  it("loadBonusContexts 统计邀请来的人，并区分是否在保种", async () => {
+    const { loadBonusContexts } = await import("../src/lib/bonus-context.js");
+
+    // 造两个被邀请用户：一个在保种，一个不在
+    const base = await ctx.db
+      .selectFrom("users")
+      .select(["class_id", "passkey"])
+      .where("id", "=", userId)
+      .executeTakeFirstOrThrow();
+    const now = Date.now();
+    const makeUser = async (name: string) => {
+      const row = await ctx.db
+        .insertInto("users")
+        .values({
+          username: name,
+          email: `${name}@example.com`,
+          password_hash: "x",
+          passkey: `${name}${String(now)}`.slice(0, 32),
+          role: "user",
+          class_key: "user",
+          class_id: base.class_id,
+          status: "active",
+          uploaded: 0,
+          downloaded: 0,
+          raw_uploaded: 0,
+          raw_downloaded: 0,
+          bonus: 0,
+          seed_points: 0,
+          seedtime: 0,
+          invited_by: userId,
+          created_at: now,
+          warnings: 0,
+          invite_balance: 0,
+          max_class_once: 1,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(row.id);
+    };
+
+    const seedingChild = await makeUser(`haremseeding${String(now)}`);
+    const idleChild = await makeUser(`haremiddle${String(now)}`);
+
+    const torrent = await ctx.db
+      .selectFrom("torrents")
+      .select("id")
+      .where("status", "=", "approved")
+      .where("deleted_at", "is", null)
+      .executeTakeFirstOrThrow();
+
+    await ctx.db
+      .insertInto("snatches")
+      .values({
+        user_id: seedingChild,
+        torrent_id: Number(torrent.id),
+        uploaded: 0,
+        downloaded: 0,
+        seedtime: 0,
+        last_announce_at: now,
+        status: "seeding",
+        completed_at: null,
+      })
+      .execute();
+
+    const contexts = await loadBonusContexts(ctx.db, [userId]);
+
+    // 测试里其他用户都被设成 suspended，只有这两个 active 的被邀请者算数
+    const metrics = contexts.get(userId)!.user;
+    expect(metrics.haremCount).toBe(2);
+    expect(metrics.haremSeeding).toBe(1);
+
+    // 被邀请者自己被停用后不再计入
+    await ctx.db.updateTable("users").set({ status: "suspended" }).where("id", "=", idleChild).execute();
+    const after = await loadBonusContexts(ctx.db, [userId]);
+    expect(after.get(userId)!.user.haremCount).toBe(1);
+
+    await ctx.db.deleteFrom("snatches").where("user_id", "=", seedingChild).execute();
+    await ctx.db.deleteFrom("users").where("id", "in", [seedingChild, idleChild]).execute();
+  });
+
+  it("公式里可用 harem_count / harem_seeding 计算返利", async () => {
+    await setFormula("result = harem_count * 5");
+    await ctx.db
+      .updateTable("users")
+      .set({ bonus: 0, bonus_frozen_until: null })
+      .where("id", "=", userId)
+      .execute();
+
+    // 没有邀请时结算为 0（不会凭空给加成）
+    await runBonusSettlement(ctx.db, { intervalMs: 60 * 60 * 1000 });
+    const row = await ctx.db
+      .selectFrom("users")
+      .select("bonus")
+      .where("id", "=", userId)
+      .executeTakeFirstOrThrow();
+    expect(Number(row.bonus)).toBeCloseTo(0, 8);
+  });
+});
