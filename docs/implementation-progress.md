@@ -591,3 +591,69 @@
   `e4-blocked-404.png`、`e4-friends-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 未做：好友动态/时间线、好友分组、屏蔽的连带效果（评论/私信在 F 阶段实现后再接入）、
   好友数量上限、好友专属可见内容（目前只做主页可见性）。
+
+## E7 · H&R 运营能力（schema 50）
+
+### 之前的状态
+只有 `lib/hnr.ts` 的三个函数（`loadHnrPolicy` / `evaluateHnr` / `settleHnr`），
+站务**看不到任何 H&R 记录**，也不能豁免；策略只能改 seed。用户只能在魔力值商店用消除卡，
+看不到「哪颗种子差多少、什么时候到期」。
+
+### 本次补齐
+- 迁移 `050_hnr_pardon`：`hnr_obligations` 增加 `pardoned_by` / `pardon_reason`。
+  原来只有 `resolved_at`，答不出「谁因为什么豁免的」；处罚类动作必须可追溯。
+- 状态机保持 4 态，`pardoned` 直接复用 varchar(16)，不新增枚举列。
+- `lib/hnr.ts` 新增：
+  - `listHnrPolicies`：全局 + 各分区，带 `section_slug/section_name`；
+  - `saveHnrPolicy`：按分区 upsert，分区不存在报 404（不静默建分区）；
+  - `listHnrObligations`：状态/用户名/分区筛选 + id 倒序游标分页；
+    `counts` 是**全量**统计，不受筛选影响，用于页头「待处理 N 条」；
+  - `pardonHnrObligations`：逐条条件更新（`where status in (inspecting, unreached)`），
+    并发下只有一个请求能改成 pardoned；每条写 `hnr.pardon` 审计；
+  - `listMyHnr`：用户视角列表 + 待处理计数。
+- 接口：
+  - `GET /me/hnr`（登录即可）
+  - `GET /staff/hnr/policies`、`PUT /staff/hnr/policies`（读 `staff.users`，写 `staff.settings` + CSRF + 审计）
+  - `GET /staff/hnr/obligations`、`POST /staff/hnr/obligations/:id/pardon`、
+    `POST /staff/hnr/obligations/pardon-bulk`、`POST /staff/hnr/settle`（均 `staff.users` + CSRF + 审计）
+- 前端：`/me/hnr`（进度条 + 状态 + 截止时间 + 商店消除卡引导）、
+  `/staff/hnr`（策略卡片 + 义务表 + 筛选 + 单条/批量豁免 + 立即结算）。
+  导航由后端按权限生成：用户侧「我的 → H&R」，站务侧「运营 → H&R 管理」。
+
+### 设计取舍
+- **豁免理由必填（≥2 字）**，与审核台/举报处理一致；`reached` 与已 `pardoned` 的返回 skipped 而不是报错，
+  批量操作里「部分失败」不能中断其余记录。
+- **不在契约里暴露 `include_rate` / `exempt_json`**：这两列在表里存在（seed 写 `include_rate: 100`、
+  `exempt_json: null`），但 `evaluateHnr` 从未消费它们。NexusPHP 的语义是
+  `requiredDownloaded = torrent.size * include_rate`（`announce.php:559`，默认 1 倍），
+  和本项目的 `min_download` 绝对字节阈值是**两个不同维度**，照搬会让「触发条件」语义翻倍。
+  留着没接线等于给运营一个假旋钮，所以先不暴露，等明确语义后再一次性做（见下）。
+- 策略只在**创建义务时**读取，已有义务保留创建时的 `required_seconds` / `deadline_at`，
+  改策略不追溯历史 —— 已生效的处罚不能因为改配置而改变。
+
+### 验收
+- Docker 四库矩阵：`typecheck` + **53 文件 455 测试**（含 MySQL/MariaDB/PostgreSQL 真实执行）+ build 通过。
+- `test/hnr-ops.test.ts` 21 项：策略 upsert 不重复建行、分区与全局并存、分区不存在 404、
+  状态/用户名/分区筛选、counts 不受筛选影响、游标分页、单条/批量豁免、重复豁免与已达标跳过、
+  理由过短拒绝、审计留痕、`/me/hnr` 只返回本人、权限矩阵（普通用户 403、只有 `staff.users`
+  能看不能存、缺 CSRF 403）。
+- 隔离 QA（`qa-e7.db`，原生 31001/31002）：ego-browser 走通
+  改全局策略（1024 字节 / 10 天）→ 加 movie 分区策略 → 单条豁免 → 批量豁免 3 条 →
+  立即结算 → 切用户看 `/me/hnr`。审计表核对 `hnr_policy.save ×3`、`hnr.pardon ×4`、`hnr.settle ×2`。
+- 截图：`_screenshots/e7-staff-hnr.png`、`e7-staff-hnr-policy.png`、`e7-staff-hnr-pardoned.png`、
+  `e7-staff-hnr-final.png`、`e7-me-hnr.png`。**当前模型不支持读图，截图未做视觉复核**。
+
+### 浏览器验收时修掉的三个真 bug
+1. 新增分区策略后卡片**不渲染** —— 渲染循环只遍历 `policies.items`，新草稿在 `drafts` 里没有对应行。
+   改为「已有策略 + 本次新加草稿」合并成 `cards`。
+2. 单条豁免按钮提示「先在上方填写豁免理由」，但理由栏只在勾选后才出现 → **死锁**。
+   理由栏改为常驻，批量按钮按勾选数显示 `豁免所选 N 条`。
+3. `reload()` 里 `setNotice(null)` 把刚设置的提示清掉，点完豁免/结算**看不到任何反馈**。
+   改为先 `await reload()` 再 `setNotice(...)`。
+
+### 未做 / 待决策
+- `include_rate`（完成率计入）与 `exempt_json`（按用户/等级豁免名单）**仍未接线**。
+  要做需要先定：`include_rate` 是 NexusPHP 的「种子大小倍数」还是百分数（本项目列名与默认值
+  `100` 两种解释都说得通），以及豁免名单按 uid、按等级还是两者都支持。
+- 未做：按用户批量豁免（当前按记录 id）、H&R 申诉与站内信通知（未达标时自动发信）、
+  H&R 排行/统计图、自动扣魔力值（当前只有消除卡手动清除）。

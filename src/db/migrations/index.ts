@@ -48,6 +48,7 @@ import { migration046 } from "./046_medals.js";
 import { migration047 } from "./047_favorites.js";
 import { migration048 } from "./048_donations.js";
 import { migration049 } from "./049_friends_blocks.js";
+import { migration050 } from "./050_hnr_pardon.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -100,6 +101,7 @@ export const migrations: Migration[] = [
   migration047,
   migration048,
   migration049,
+  migration050,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

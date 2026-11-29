@@ -524,6 +524,10 @@ export interface HnrObligationsTable {
   status: string;
   resolved_at: number | null;
   created_at: number;
+  /** 执行豁免的站务账号；null 表示未豁免。 */
+  pardoned_by: number | null;
+  /** 豁免理由（必填）。 */
+  pardon_reason: string | null;
 }
 
 export interface BonusLedgerTable {

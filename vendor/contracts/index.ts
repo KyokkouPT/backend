@@ -982,6 +982,119 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ H&R 运营 ============================ */
+
+/**
+ * H&R 策略。
+ *
+ * 只暴露**实际生效**的字段：`evaluateHnr` 用到的是
+ * `min_download`（下载量阈值）、`seed_seconds`（应做种时长）、`deadline_days`（考察期）。
+ *
+ * 表里还有 `include_rate` / `exempt_json` 两列，但当前代码没有消费它们，
+ * 因此不在契约里暴露 —— 不把没接线的旋钮摆给运营。
+ */
+export const hnrPolicy = z.object({
+  id: z.number().int(),
+  /** null 表示全局策略；有分区策略时优先用分区的。 */
+  section_id: z.number().int().nullable(),
+  section_slug: z.string().nullable(),
+  section_name: z.string().nullable(),
+  enabled: z.boolean(),
+  /** 触发 H&R 的最小下载字节数。 */
+  min_download: z.number().int(),
+  /** 需要做种的秒数。 */
+  seed_seconds: z.number().int(),
+  /** 考察期天数；超期未达标即 unreached。 */
+  deadline_days: z.number().int(),
+});
+export type HnrPolicy = z.infer<typeof hnrPolicy>;
+
+export const hnrPoliciesResponse = z.object({ items: z.array(hnrPolicy) });
+export type HnrPoliciesResponse = z.infer<typeof hnrPoliciesResponse>;
+
+/** 保存策略：按分区 upsert，`section_slug` 为 null 表示全局。 */
+export const updateHnrPolicyBody = z.object({
+  section_slug: z.string().min(1).max(32).nullable().default(null),
+  enabled: z.boolean(),
+  min_download: z.number().int().min(0),
+  seed_seconds: z.number().int().min(0),
+  deadline_days: z.number().int().min(1).max(3650),
+});
+export type UpdateHnrPolicyBody = z.infer<typeof updateHnrPolicyBody>;
+
+/** H&R 义务（站务视角，带用户与种子信息）。 */
+export const hnrObligationItem = z.object({
+  id: z.number().int(),
+  user_id: z.number().int(),
+  username: z.string(),
+  torrent_id: z.number().int(),
+  torrent_name: z.string(),
+  section_slug: z.string().nullable(),
+  section_name: z.string().nullable(),
+  required_seconds: z.number().int(),
+  seeded_seconds: z.number().int(),
+  deadline_at: z.number(),
+  status: z.enum(["inspecting", "reached", "unreached", "pardoned"]),
+  resolved_at: z.number().nullable(),
+  created_at: z.number(),
+  pardon_reason: z.string().nullable(),
+  pardoned_by_name: z.string().nullable(),
+});
+export type HnrObligationItem = z.infer<typeof hnrObligationItem>;
+
+export const hnrObligationsResponse = z.object({
+  items: z.array(hnrObligationItem),
+  next_cursor: z.number().int().nullable(),
+  /** 各状态总数，供页头显示；不受 status 筛选影响。 */
+  counts: z.object({
+    inspecting: z.number().int(),
+    unreached: z.number().int(),
+    reached: z.number().int(),
+    pardoned: z.number().int(),
+  }),
+});
+export type HnrObligationsResponse = z.infer<typeof hnrObligationsResponse>;
+
+/** 豁免理由必填：处罚类动作必须可追溯。 */
+export const hnrPardonBody = z.object({
+  reason: z.string().min(2).max(200),
+});
+export type HnrPardonBody = z.infer<typeof hnrPardonBody>;
+
+export const hnrPardonBulkBody = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(200),
+  reason: z.string().min(2).max(200),
+});
+export type HnrPardonBulkBody = z.infer<typeof hnrPardonBulkBody>;
+
+export const hnrPardonBulkResponse = z.object({
+  pardoned: z.number().int(),
+  skipped: z.array(
+    z.object({ id: z.number().int(), reason: z.string() }),
+  ),
+});
+export type HnrPardonBulkResponse = z.infer<typeof hnrPardonBulkResponse>;
+
+/** 我的 H&R（用户视角）。 */
+export const myHnrResponse = z.object({
+  items: z.array(
+    z.object({
+      id: z.number().int(),
+      torrent_id: z.number().int(),
+      torrent_name: z.string(),
+      required_seconds: z.number().int(),
+      seeded_seconds: z.number().int(),
+      deadline_at: z.number(),
+      status: z.enum(["inspecting", "reached", "unreached", "pardoned"]),
+      resolved_at: z.number().nullable(),
+      created_at: z.number(),
+    }),
+  ),
+  /** 需要处理的条数（inspecting + unreached），用于导航提示。 */
+  active_count: z.number().int(),
+});
+export type MyHnrResponse = z.infer<typeof myHnrResponse>;
+
 /* ============================ 好友 / 屏蔽 ============================ */
 
 /**

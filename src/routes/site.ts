@@ -91,6 +91,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
         { key: "me-bonus", href: "/me/bonus", label: "魔力值", icon: "sparkles" },
         { key: "me-favorites", href: "/me/favorites", label: "收藏", icon: "star" },
         { key: "me-friends", href: "/me/friends", label: "好友", icon: "users" },
+        { key: "me-hnr", href: "/me/hnr", label: "H&R", icon: "alert-triangle" },
         { key: "me-invite", href: "/me/invite", label: "邀请", icon: "users" },
         { key: "assessments", href: "/assessments", label: "考核任务", icon: "clipboard-check" },
         { key: "upload", href: "/upload", label: "发布", icon: "upload" },
@@ -152,6 +153,9 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
             : []),
           ...(options.staffPermissions.includes(PERMISSIONS.staffBonusShop)
             ? [{ key: "staff-bonus", href: "/staff/bonus", label: "魔力值商店", icon: "sparkles" }]
+            : []),
+          ...(options.staffPermissions.includes(PERMISSIONS.staffUsers)
+            ? [{ key: "staff-hnr", href: "/staff/hnr", label: "H&R 管理", icon: "alert-triangle" }]
             : []),
         ],
       },

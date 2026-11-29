@@ -1,4 +1,5 @@
 import type { Kysely, Transaction } from "kysely";
+import { HttpProblem } from "./problem.js";
 import type { Database } from "../db/types.js";
 
 type DbLike = Kysely<Database> | Transaction<Database>;
@@ -114,4 +115,373 @@ export async function settleHnr(db: Kysely<Database>): Promise<number> {
   }
 
   return changed;
+}
+
+/* ============================ 站务运营 ============================ */
+
+/** 读取全部策略（全局 + 各分区），带上分区信息便于展示。 */
+export async function listHnrPolicies(
+  db: Kysely<Database>,
+): Promise<
+  {
+    id: number;
+    section_id: number | null;
+    section_slug: string | null;
+    section_name: string | null;
+    enabled: number;
+    min_download: number;
+    seed_seconds: number;
+    deadline_days: number;
+  }[]
+> {
+  const rows = await db
+    .selectFrom("hnr_policies as p")
+    .leftJoin("sections as s", "s.id", "p.section_id")
+    .select([
+      "p.id as id",
+      "p.section_id as section_id",
+      "s.slug as section_slug",
+      "s.name as section_name",
+      "p.enabled as enabled",
+      "p.min_download as min_download",
+      "p.seed_seconds as seed_seconds",
+      "p.deadline_days as deadline_days",
+    ])
+    .orderBy("p.section_id", "asc")
+    .execute();
+
+  return rows.map((row) => ({
+    id: Number(row.id),
+    section_id: row.section_id === null ? null : Number(row.section_id),
+    section_slug: row.section_slug ?? null,
+    section_name: row.section_name ?? null,
+    enabled: Number(row.enabled),
+    min_download: Number(row.min_download),
+    seed_seconds: Number(row.seed_seconds),
+    deadline_days: Number(row.deadline_days),
+  }));
+}
+
+/**
+ * 保存策略（按分区 upsert）。
+ *
+ * `sectionSlug` 为 null 表示全局策略。分区不存在时报 404，
+ * 不静默创建 —— 分区只能从分区管理里建。
+ */
+export async function saveHnrPolicy(
+  db: Kysely<Database>,
+  input: {
+    sectionSlug: string | null;
+    enabled: boolean;
+    minDownload: number;
+    seedSeconds: number;
+    deadlineDays: number;
+  },
+): Promise<{ sectionId: number | null }> {
+  let sectionId: number | null = null;
+  if (input.sectionSlug !== null) {
+    const section = await db
+      .selectFrom("sections")
+      .select("id")
+      .where("slug", "=", input.sectionSlug)
+      .executeTakeFirst();
+    if (!section) throw new HttpProblem(404, "section_not_found", "分区不存在");
+    sectionId = Number(section.id);
+  }
+
+  const values = {
+    enabled: input.enabled ? 1 : 0,
+    min_download: input.minDownload,
+    seed_seconds: input.seedSeconds,
+    deadline_days: input.deadlineDays,
+  };
+
+  const existing =
+    sectionId === null
+      ? await db.selectFrom("hnr_policies").select("id").where("section_id", "is", null).executeTakeFirst()
+      : await db.selectFrom("hnr_policies").select("id").where("section_id", "=", sectionId).executeTakeFirst();
+
+  if (existing) {
+    await db
+      .updateTable("hnr_policies")
+      .set(values)
+      .where("id", "=", existing.id)
+      .execute();
+  } else {
+    await db
+      .insertInto("hnr_policies")
+      .values({
+        section_id: sectionId,
+        enabled: values.enabled,
+        include_rate: 100,
+        min_download: values.min_download,
+        seed_seconds: values.seed_seconds,
+        deadline_days: values.deadline_days,
+        exempt_json: null,
+        created_at: Date.now(),
+      })
+      .execute();
+  }
+
+  return { sectionId };
+}
+
+const OBLIGATION_STATUSES = new Set(["inspecting", "reached", "unreached", "pardoned"]);
+
+export type HnrObligationRow = {
+  id: number;
+  user_id: number;
+  username: string;
+  torrent_id: number;
+  torrent_name: string;
+  section_slug: string | null;
+  section_name: string | null;
+  required_seconds: number;
+  seeded_seconds: number;
+  deadline_at: number;
+  status: string;
+  resolved_at: number | null;
+  created_at: number;
+  pardon_reason: string | null;
+  pardoned_by_name: string | null;
+};
+
+/**
+ * 站务列表：按状态/用户名/分区筛选，游标分页（id 倒序）。
+ *
+ * `counts` 不受筛选影响，便于页头显示"待处理 N 条"。
+ */
+export async function listHnrObligations(
+  db: Kysely<Database>,
+  filters: {
+    status?: string;
+    username?: string;
+    sectionSlug?: string;
+    limit?: number;
+    before?: number;
+  },
+): Promise<{
+  items: HnrObligationRow[];
+  nextCursor: number | null;
+  counts: { inspecting: number; unreached: number; reached: number; pardoned: number };
+}> {
+  const limit = Math.min(200, Math.max(1, filters.limit ?? 50));
+
+  const base = () =>
+    db
+      .selectFrom("hnr_obligations as o")
+      .innerJoin("users as u", "u.id", "o.user_id")
+      .innerJoin("torrents as t", "t.id", "o.torrent_id")
+      .leftJoin("sections as s", "s.id", "t.section_id")
+      .leftJoin("users as pb", "pb.id", "o.pardoned_by");
+
+  let query = base()
+    .select([
+      "o.id as id",
+      "o.user_id as user_id",
+      "u.username as username",
+      "o.torrent_id as torrent_id",
+      "t.name as torrent_name",
+      "s.slug as section_slug",
+      "s.name as section_name",
+      "o.required_seconds as required_seconds",
+      "o.seeded_seconds as seeded_seconds",
+      "o.deadline_at as deadline_at",
+      "o.status as status",
+      "o.resolved_at as resolved_at",
+      "o.created_at as created_at",
+      "o.pardon_reason as pardon_reason",
+      "pb.username as pardoned_by_name",
+    ])
+    .orderBy("o.id", "desc");
+
+  if (filters.status && OBLIGATION_STATUSES.has(filters.status)) {
+    query = query.where("o.status", "=", filters.status);
+  }
+  if (filters.username) {
+    query = query.where("u.username", "=", filters.username.toLowerCase());
+  }
+  if (filters.sectionSlug) {
+    query = query.where("s.slug", "=", filters.sectionSlug);
+  }
+  if (filters.before !== undefined) {
+    query = query.where("o.id", "<", filters.before);
+  }
+
+  const rows = await query.limit(limit + 1).execute();
+  const page = rows.slice(0, limit);
+
+  const countRows = await db
+    .selectFrom("hnr_obligations")
+    .select(["status"])
+    .select((eb) => eb.fn.countAll<number>().as("count"))
+    .groupBy("status")
+    .execute();
+
+  const counts = { inspecting: 0, unreached: 0, reached: 0, pardoned: 0 };
+  for (const row of countRows) {
+    if (row.status in counts) {
+      counts[row.status as keyof typeof counts] = Number(row.count);
+    }
+  }
+
+  return {
+    items: page.map((row) => ({
+      id: Number(row.id),
+      user_id: Number(row.user_id),
+      username: row.username,
+      torrent_id: Number(row.torrent_id),
+      torrent_name: row.torrent_name,
+      section_slug: row.section_slug ?? null,
+      section_name: row.section_name ?? null,
+      required_seconds: Number(row.required_seconds),
+      seeded_seconds: Number(row.seeded_seconds),
+      deadline_at: Number(row.deadline_at),
+      status: row.status,
+      resolved_at: row.resolved_at === null ? null : Number(row.resolved_at),
+      created_at: Number(row.created_at),
+      pardon_reason: row.pardon_reason ?? null,
+      pardoned_by_name: row.pardoned_by_name ?? null,
+    })),
+    nextCursor: rows.length > limit ? Number(page.at(-1)?.id) : null,
+    counts,
+  };
+}
+/**
+ * 豁免 H&R。
+ *
+ * 只处理 `inspecting` / `unreached`：`reached` 本来就没处罚，
+ * 重复豁免没有意义（返回 skipped，不报错）。
+ * 理由必填并写审计 —— 处罚类动作必须可追溯。
+ */
+export async function pardonHnrObligations(
+  db: Kysely<Database>,
+  input: { ids: number[]; actorId: number; reason: string; now?: number },
+): Promise<{ pardoned: number; skipped: { id: number; reason: string }[] }> {
+  const now = input.now ?? Date.now();
+  const reason = input.reason.trim();
+  if (reason.length < 2) {
+    throw new HttpProblem(400, "reason_required", "请填写豁免理由（至少 2 个字）");
+  }
+
+  let pardoned = 0;
+  const skipped: { id: number; reason: string }[] = [];
+
+  for (const id of input.ids) {
+    const row = await db
+      .selectFrom("hnr_obligations")
+      .select(["id", "status", "user_id", "torrent_id"])
+      .where("id", "=", id)
+      .executeTakeFirst();
+
+    if (!row) {
+      skipped.push({ id, reason: "记录不存在" });
+      continue;
+    }
+    if (row.status === "pardoned") {
+      skipped.push({ id, reason: "已豁免" });
+      continue;
+    }
+    if (row.status === "reached") {
+      skipped.push({ id, reason: "已达标，无需豁免" });
+      continue;
+    }
+
+    const changed = await db.transaction().execute(async (trx) => {
+      // 条件更新：并发下只有一个请求能把它从旧状态改成 pardoned。
+      const updated = await trx
+        .updateTable("hnr_obligations")
+        .set({
+          status: "pardoned",
+          resolved_at: now,
+          pardoned_by: input.actorId,
+          pardon_reason: reason.slice(0, 200),
+        })
+        .where("id", "=", id)
+        .where("status", "in", ["inspecting", "unreached"])
+        .executeTakeFirst();
+
+      if (Number(updated?.numUpdatedRows ?? 0) === 0) return false;
+
+      await trx
+        .insertInto("audit_logs")
+        .values({
+          actor_id: input.actorId,
+          action: "hnr.pardon",
+          target_type: "hnr_obligation",
+          target_id: String(id),
+          detail_json: JSON.stringify({
+            reason,
+            user_id: Number(row.user_id),
+            torrent_id: Number(row.torrent_id),
+          }),
+          ip: null,
+          created_at: now,
+        })
+        .execute();
+
+      return true;
+    });
+
+    if (changed) pardoned += 1;
+    else skipped.push({ id, reason: "状态已变化，未处理" });
+  }
+
+  return { pardoned, skipped };
+}
+
+/** 我的 H&R 列表。 */
+export async function listMyHnr(
+  db: Kysely<Database>,
+  userId: number,
+): Promise<{
+  items: {
+    id: number;
+    torrent_id: number;
+    torrent_name: string;
+    required_seconds: number;
+    seeded_seconds: number;
+    deadline_at: number;
+    status: string;
+    resolved_at: number | null;
+    created_at: number;
+  }[];
+  activeCount: number;
+}> {
+  const rows = await db
+    .selectFrom("hnr_obligations as o")
+    .innerJoin("torrents as t", "t.id", "o.torrent_id")
+    .select([
+      "o.id as id",
+      "o.torrent_id as torrent_id",
+      "t.name as torrent_name",
+      "o.required_seconds as required_seconds",
+      "o.seeded_seconds as seeded_seconds",
+      "o.deadline_at as deadline_at",
+      "o.status as status",
+      "o.resolved_at as resolved_at",
+      "o.created_at as created_at",
+    ])
+    .where("o.user_id", "=", userId)
+    .orderBy("o.status", "asc")
+    .orderBy("o.deadline_at", "asc")
+    .limit(100)
+    .execute();
+
+  const items = rows.map((row) => ({
+    id: Number(row.id),
+    torrent_id: Number(row.torrent_id),
+    torrent_name: row.torrent_name,
+    required_seconds: Number(row.required_seconds),
+    seeded_seconds: Number(row.seeded_seconds),
+    deadline_at: Number(row.deadline_at),
+    status: row.status,
+    resolved_at: row.resolved_at === null ? null : Number(row.resolved_at),
+    created_at: Number(row.created_at),
+  }));
+
+  return {
+    items,
+    activeCount: items.filter((item) => item.status === "inspecting" || item.status === "unreached").length,
+  };
 }
