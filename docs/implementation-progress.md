@@ -514,3 +514,44 @@
   **当前模型不支持读图，截图未做视觉复核**。
 - 未做：反向生成转种链接（导出按钮）、NexusPHP `poster`/`mediainfo_cmct` 等字段的
   专门渲染（目前统一进参考块）。
+
+## 富文本双格式与转种文件交付（2026-11-29）
+
+- 提交：frontend `c678bc1`。
+- **Markdown + BBCode 双兼容**：新增 `frontend/lib/bbcode.ts`，先把 BBCode 归一成 Markdown，
+  再交给已有的 `react-markdown` 渲染。
+  - 理由：本站已有 Markdown 渲染器且默认不渲染原始 HTML；归一后只需维护一套样式与一套安全边界，
+    不必为 BBCode 引入第二个渲染器或 `rehype-raw`。
+  - 覆盖：`[b] [i] [u] [s]/[del] [url]/[url=] [img] [quote]/[quote=] [list]/[list=1] [code]/[pre]/[php]/[mediainfo]/[nfo] [hr]`，
+    以及 `[size] [color] [font] [center] [spoiler]` 等无 Markdown 对应语义的标签（去标签保留文字）。
+  - 链接与图片**只允许 http/https**，`javascript:` / `data:` 退化为纯文本。
+  - 代码块先占位再还原，围栏长度按内容里最长反引号串 +1，避免提前闭合。
+  - 纯 Markdown 内容原样通过（转换器幂等），不影响现有数据。
+- **转种可以带 .torrent 文件**：payload 内嵌 base64（`torrent` / `torrent_b64` + 可选 `torrent_name`），
+  打开 `/upload#…` 时文件**已经出现在输入框里**（发布仍需用户自己点）。
+  - 同时实现 `input.files` 赋值，否则原生控件仍显示"未选择文件"，用户会以为没转成功。
+  - 支持三种交付方式，均已实测：URL 内嵌 base64、`kyokkou:transfer` 自定义事件、标准 DOM 自动化
+    （`DataTransfer` 赋值 + `change` 事件，auto_feed_js 用的就是这一种）。
+  - 为此把 `components/ui/field.tsx` 的 `Input` 改为 `forwardRef`，上传页需要拿到原生 input。
+- **按用户要求去掉所有"猜测/兜底"**（这是本轮最重要的修正）：
+  - 删除按标题正则推断分辨率/来源/编码的 `guessFromName`；
+  - 删除编码值别名表（`H264`→`x264` 这类语义猜测）与前缀匹配；
+  - 删除按「命中字段数」打分推断分区，改为**只在 payload 显式给出 `section` 时才映射分区字段**，
+    否则不动分区、全部字段进参考块，并提示"链接未声明分区，请手动选择"；
+  - 删除格式嗅探：`#separator#` 前缀决定 NexusPHP 格式，否则按本项目 JSON 解析，
+    失败即返回 null，不再"试试另一种解码"。
+  - 保留的唯一归一化是**大小写**：`1080P` 视为 `1080p`（选项匹配忽略大小写，返回原始选项写法）。
+- 验证：Node 24 直跑 `.ts` 做了解析器检查 —— NexusPHP 无 section（`needsSection: true`、不填 meta、
+  字段全进参考块）、原生 JSON 含 section 与内嵌种子（正确取字节）、
+  选项值不匹配时不填（`1080P` 在忽略大小写下能匹配，`H.265` 不匹配 `x265` 而进参考块）、
+  6 类错误格式均返回 null、BBCode 全标签转换与危险协议过滤、纯 Markdown 原样通过。
+- ego-browser（隔离站 31201/31202）：
+  - 内嵌 base64 → 输入框显示 `qa-transfer.torrent`（14 B），section/meta/name 正确预填，提示"已载入种子文件"；
+  - `kyokkou:transfer` 事件 → 文件挂上；
+  - `DataTransfer` + `change` → 文件挂上；
+  - 用站务接口把 /t/1 描述改成 BBCode 后，页面渲染出 `strong/em/del/blockquote/a/li×2/code/hr`，
+    **无裸露方括号标签**；验证后已把描述还原为原文；
+  - 390px 无横向溢出。
+- 截图：`_screenshots/transfer-with-file.png`、`transfer-with-file-mobile.png`、`bbcode-rendered.png`。
+  **当前模型不支持读图，截图未做视觉复核**。
+- 未做：反向生成转种链接（导出按钮/复制按钮）、`[img]` 走图床转存、BBCode 之外的第三方格式（如 HTML 简介）。
