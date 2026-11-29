@@ -477,3 +477,40 @@
   `e5a-donation-paid.png`、`e5a-donations-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 未做（留给后续）：`/me/donations` 用户侧页面（当前只有 API）、真实网关适配器、
   退款自动回收权益、捐赠与魔力/邀请额度的兑换比例。
+
+## 转种链接预填（2026-11-29）
+
+- 提交：frontend `88b0f5f`。纯前端改动，无后端契约变化。
+- 支持 URL fragment 预填上传表单，兼容两种格式：
+  1. **NexusPHP**：`/upload#separator#<base64>`，base64 解出是 URL 编码的
+     `字段#linkstr#值#linkstr#字段#linkstr#值…`。
+     **实测确认分隔符是 `#linkstr#`（不是我最初误读的 `#linksstr#`）**，
+     且结构是「字段/值」交替，空值会产生连续分隔符。
+  2. **本项目原生**：`/upload#<base64(JSON)>`，键名直接用表单字段名，
+     支持嵌套 `meta` 对象（展开为 `meta.<key>`）。
+- 实现：`frontend/lib/upload-transfer.ts`（`parseTransferHash` + `buildPrefill`），
+  在 `components/upload-form.tsx` 挂载时与 `hashchange` 时应用。
+- 字段映射：先按字段 key、`<key>_sel`、`meta.<key>` 与别名表查找；
+  选项型字段做大小写不敏感匹配，并有值别名（H264/H.264/AVC → x264、HEVC → x265 等）；
+  匹配不上时用标题正则兜底推断分辨率/来源/编码。
+- 分区推断：显式 `section` 优先；否则按「能匹配到多少个分区字段」打分选最高分，
+  避免把影视种子塞进游戏分区。
+- **信息不丢失**：未识别字段统一收进描述末尾的「转种参考信息」块；
+  已出现在描述里的值、空值、`0`/`false` 占位值不重复追加；
+  描述总长上限 20000 字符，防止超大 payload 撑爆界面。
+- 安全：只预填、**不自动提交**；所有值截断（短字段 255、长文本 20000）并剔除控制字符；
+  fragment 超过 512KB 直接忽略；解析失败给明确提示而不是静默。
+- **修掉一个真实缺陷**：初版只在 `useEffect([sections])` 里应用，
+  但用户在本页地址栏粘贴带 fragment 的链接时浏览器只做**同文档导航**、不重载页面，
+  effect 不会重跑，预填完全不生效。已改为同时监听 `hashchange`。
+  （从站外点链接是新加载，所以初版看起来"能用"，只有粘贴场景失败。）
+- 验证：用 Node 24 直接跑 `.ts`（`node lib/upload-transfer.ts` 依赖的类型剥离）做了
+  解析器单测式检查，覆盖 NexusPHP 结构、原生 JSON、6 类异常输入（空串、`#`、
+  `#separator#`、非 base64、`####`、超长）与标题兜底推断。
+- ego-browser（隔离站 31202）：同页改 hash 触发预填成功（预填 6 项、3 项未识别进参考块）、
+  坏链接显示「无法解析」、原生 JSON 格式正确切到 game 分区并填 platform、
+  390px 无横向溢出。
+- 截图：`_screenshots/transfer-prefill.png`、`transfer-prefill-mobile.png`。
+  **当前模型不支持读图，截图未做视觉复核**。
+- 未做：反向生成转种链接（导出按钮）、NexusPHP `poster`/`mediainfo_cmct` 等字段的
+  专门渲染（目前统一进参考块）。
