@@ -323,6 +323,31 @@ export interface PromoPolicyTable {
   policy_json: string;
 }
 
+export interface DonationsTable {
+  id: Generated<number>;
+  user_id: number;
+  status: string;
+  provider: string;
+  provider_ref: string | null;
+  method: string | null;
+  currency: string;
+  amount_minor: number;
+  amount_scale: number;
+  note: string | null;
+  created_at: number;
+  updated_at: number;
+  paid_at: number | null;
+  reviewed_by: number | null;
+  donor_granted_at: number | null;
+  donor_expires_at: number | null;
+}
+
+export interface PaymentSettingsTable {
+  id: number;
+  revision: number;
+  policy_json: string;
+}
+
 export interface FavoritesTable {
   id: Generated<number>;
   user_id: number;
@@ -761,6 +786,8 @@ export interface Database {
   user_medals: UserMedalsTable;
   medal_policy: MedalPolicyTable;
   favorites: FavoritesTable;
+  donations: DonationsTable;
+  payment_settings: PaymentSettingsTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

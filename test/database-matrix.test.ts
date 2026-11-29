@@ -23,6 +23,7 @@ import { migration044 } from "../src/db/migrations/044_tracker_observability.js"
 import { migration045 } from "../src/db/migrations/045_checkin.js";
 import { migration046 } from "../src/db/migrations/046_medals.js";
 import { migration047 } from "../src/db/migrations/047_favorites.js";
+import { migration048 } from "../src/db/migrations/048_donations.js";
 import { getAccountErasureSettings, previewAccountErasure, saveAccountErasureSettings, runAccountErasure } from "../src/lib/account-erasure.js";
 import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
@@ -73,6 +74,8 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration046.up({ db, dialect: database.driver });
         await migration047.up({ db, dialect: database.driver });
         await migration047.up({ db, dialect: database.driver });
+        await migration048.up({ db, dialect: database.driver });
+        await migration048.up({ db, dialect: database.driver });
         await migration038.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });

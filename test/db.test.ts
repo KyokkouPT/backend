@@ -75,6 +75,7 @@ describe("migrations", () => {
         { version: 45, name: "checkin" },
         { version: 46, name: "medals" },
         { version: 47, name: "favorites" },
+        { version: 48, name: "donations" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

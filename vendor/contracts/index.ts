@@ -982,6 +982,171 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ 捐赠 / 支付网关 ============================ */
+
+/**
+ * 捐赠状态。
+ *
+ * `pending` 表示意向已创建但未付款；人工记账时由运营改成 `paid`。
+ * 网关回调只会写入 `paid` / `failed` / `refunded`，不会写 `cancelled`（那是运营动作）。
+ */
+export const donationStatus = z.enum(["pending", "paid", "failed", "refunded", "cancelled"]);
+export type DonationStatus = z.infer<typeof donationStatus>;
+
+/**
+ * 支付策略。
+ *
+ * 默认关闭。金额一律用「最小单位整数 + 小数位数」表达，
+ * 不用浮点，避免 0.1 + 0.2 这类误差在账目上累积。
+ */
+export const paymentPolicy = z.object({
+  enabled: z.boolean(),
+  /** 当前渠道：manual 表示纯人工记账；其它值预留给网关。 */
+  provider: z.string().min(1).max(32),
+  currency: z.string().min(3).max(8),
+  /** 该币种最小单位的小数位数：CNY=2、JPY=0、KWD=3。 */
+  amount_scale: z.number().int().min(0).max(4),
+  min_amount_minor: z.number().int().min(0),
+  max_amount_minor: z.number().int().min(0),
+  /** 付款成功后是否自动授予捐赠者权益；默认关闭，人工确认更安全。 */
+  auto_grant_donor: z.boolean(),
+  /** 自动授予的时长（天）；0 表示永久。 */
+  donor_grant_days: z.number().int().min(0).max(36500),
+  /** 展示给用户的说明（Markdown）。 */
+  public_note: z.string().max(4000),
+});
+export type PaymentPolicy = z.infer<typeof paymentPolicy>;
+
+export const paymentPolicyResponse = z.object({
+  policy: paymentPolicy,
+  revision: z.number().int(),
+});
+export type PaymentPolicyResponse = z.infer<typeof paymentPolicyResponse>;
+
+export const updatePaymentPolicyBody = paymentPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdatePaymentPolicyBody = z.infer<typeof updatePaymentPolicyBody>;
+
+/** 网关接入状态；`configured=false` 时所有支付端点返回 501。 */
+export const paymentGatewayStatus = z.object({
+  /** 是否真的接入了可用网关（不是"捐赠功能是否开启"）。 */
+  configured: z.boolean(),
+  provider: z.string(),
+  /** 未接入时的说明，便于前端提示"当前为人工记账"。 */
+  message: z.string(),
+});
+export type PaymentGatewayStatus = z.infer<typeof paymentGatewayStatus>;
+
+export const donationItem = z.object({
+  id: z.number().int(),
+  status: donationStatus,
+  provider: z.string(),
+  provider_ref: z.string().nullable(),
+  method: z.string().nullable(),
+  currency: z.string(),
+  amount_minor: z.number().int(),
+  amount_scale: z.number().int(),
+  /** 便于展示的十进制字符串，如 "100.00"。 */
+  amount_display: z.string(),
+  note: z.string().nullable(),
+  created_at: z.number(),
+  paid_at: z.number().nullable(),
+  donor_granted_at: z.number().nullable(),
+  donor_expires_at: z.number().nullable(),
+});
+export type DonationItem = z.infer<typeof donationItem>;
+
+export const donationListResponse = z.object({
+  items: z.array(donationItem),
+  policy: paymentPolicy,
+  gateway: paymentGatewayStatus,
+});
+export type DonationListResponse = z.infer<typeof donationListResponse>;
+
+export const createDonationBody = z.object({
+  amount_minor: z.number().int().positive(),
+  /** 不传则用策略里的币种。 */
+  currency: z.string().min(3).max(8).optional(),
+  note: z.string().max(500).optional(),
+});
+export type CreateDonationBody = z.infer<typeof createDonationBody>;
+
+export const createDonationResponse = z.object({
+  donation: donationItem,
+  /**
+   * 网关支付页地址；`null` 表示当前没有可用网关，
+   * 需要用户线下转账或联系运营。
+   */
+  checkout_url: z.string().nullable(),
+});
+export type CreateDonationResponse = z.infer<typeof createDonationResponse>;
+
+/** 站务列表项：带用户信息，便于对账。 */
+export const staffDonationItem = donationItem.extend({
+  user_id: z.number().int(),
+  username: z.string(),
+  reviewed_by_name: z.string().nullable(),
+});
+export type StaffDonationItem = z.infer<typeof staffDonationItem>;
+
+export const staffDonationListResponse = z.object({
+  items: z.array(staffDonationItem),
+  total: z.number().int(),
+  pending_count: z.number().int(),
+  policy: paymentPolicy,
+  gateway: paymentGatewayStatus,
+});
+export type StaffDonationListResponse = z.infer<typeof staffDonationListResponse>;
+
+/** 人工确认收款；可同时修正金额/单号/支付方式。 */
+export const markDonationPaidBody = z.object({
+  provider_ref: z.string().max(128).optional(),
+  method: z.string().max(64).optional(),
+  /** 实际到账金额，未传表示与意向一致。 */
+  amount_minor: z.number().int().positive().optional(),
+  note: z.string().max(500).optional(),
+  /** 是否顺便授予捐赠者权益；不传则按策略 auto_grant_donor 决定。 */
+  grant_donor: z.boolean().optional(),
+});
+export type MarkDonationPaidBody = z.infer<typeof markDonationPaidBody>;
+
+export const cancelDonationBody = z.object({
+  reason: z.string().max(500).optional(),
+});
+export type CancelDonationBody = z.infer<typeof cancelDonationBody>;
+
+export const grantDonorBody = z.object({
+  /** 覆盖策略的授予时长（天）；0 表示永久。 */
+  days: z.number().int().min(0).max(36500).optional(),
+});
+export type GrantDonorBody = z.infer<typeof grantDonorBody>;
+
+/**
+ * 支付网关回调载荷（预留）。
+ *
+ * 这是一份**与具体网关无关**的中立结构：真正接入时需要写一个适配器
+ * 把网关回调翻译成它，再由统一流程入账。
+ */
+export const paymentWebhookEvent = z.object({
+  /** 网关侧唯一单号，用于幂等。 */
+  provider_ref: z.string().min(1).max(128),
+  status: z.enum(["paid", "failed", "refunded"]),
+  amount_minor: z.number().int().positive(),
+  currency: z.string().min(3).max(8),
+  /** 站内捐赠记录 ID（创建意向时带给网关）。 */
+  donation_id: z.number().int().positive().optional(),
+});
+export type PaymentWebhookEventPayload = z.infer<typeof paymentWebhookEvent>;
+
+export const paymentWebhookResult = z.object({
+  ok: z.boolean(),
+  /** 幂等命中：该外部单号已处理过，本次未重复入账。 */
+  duplicate: z.boolean(),
+  donation_id: z.number().int().nullable(),
+});
+export type PaymentWebhookResult = z.infer<typeof paymentWebhookResult>;
+
 /* ============================ 收藏 ============================ */
 
 /**
