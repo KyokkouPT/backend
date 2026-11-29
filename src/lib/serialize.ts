@@ -96,6 +96,7 @@ export type TorrentJoinRow = {
   anonymous?: number | null;
   hot?: number | null;
   dead_at?: number | null;
+  favorite_count?: number | null;
 };
 
 /**
@@ -109,6 +110,7 @@ export function toTorrentSummary(
   tags: string[],
   owned: boolean,
   effective: EffectivePromo = { promo: "none", source: "torrent", candidates: [] },
+  favoriteCount = 0,
 ): TorrentSummary {
   const promo: Promo = PROMO_VALUES.has(row.promo) ? (row.promo as Promo) : "none";
   const anonymous = Number(row.anonymous ?? 0) === 1;
@@ -133,6 +135,7 @@ export function toTorrentSummary(
     anonymous,
     hot: Number(row.hot ?? 0) === 1,
     dead: row.dead_at !== null && row.dead_at !== undefined,
+    favorite_count: Number(row.favorite_count ?? favoriteCount),
     zero_bonus: Number(row.zero_bonus) === 1,
     seeders: Number(row.seeders),
     leechers: Number(row.leechers),

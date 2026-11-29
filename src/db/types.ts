@@ -323,6 +323,13 @@ export interface PromoPolicyTable {
   policy_json: string;
 }
 
+export interface FavoritesTable {
+  id: Generated<number>;
+  user_id: number;
+  torrent_id: number;
+  created_at: number;
+}
+
 export interface MedalsTable {
   id: Generated<number>;
   slug: string;
@@ -753,6 +760,7 @@ export interface Database {
   medals: MedalsTable;
   user_medals: UserMedalsTable;
   medal_policy: MedalPolicyTable;
+  favorites: FavoritesTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

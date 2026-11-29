@@ -780,6 +780,8 @@ export const torrentSummary = z.object({
   hot: z.boolean(),
   /** 被死种清理标记过；列表上显示提示，仍可见。 */
   dead: z.boolean(),
+  /** 收藏数，作为热度参考。 */
+  favorite_count: z.number().int(),
   owned: z.boolean(),
   download_url: z.string(),
 });
@@ -979,6 +981,44 @@ export const torrentDetail = torrentSummary.extend({
   related: z.array(torrentSummary),
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
+
+/* ============================ 收藏 ============================ */
+
+/**
+ * 收藏。
+ *
+ * 只允许收藏「已通过且未删除」的种子；种子被删除后收藏记录保留，
+ * 但列表里标为不可用 —— 直接删记录会让用户不知道发生了什么。
+ */
+export const favoriteState = z.object({
+  /** 是否已收藏；未登录时恒为 false。 */
+  favorited: z.boolean(),
+  /** 该种子被收藏总数（公开可见，作为热度参考）。 */
+  count: z.number().int(),
+});
+export type FavoriteState = z.infer<typeof favoriteState>;
+
+export const favoriteToggleBody = z.object({
+  favorited: z.boolean(),
+});
+export type FavoriteToggleBody = z.infer<typeof favoriteToggleBody>;
+
+export const favoriteItem = z.object({
+  torrent: torrentSummary,
+  /** 收藏时间。 */
+  created_at: z.number(),
+  /** 种子已被删除或下架；仍显示但不可下载。 */
+  unavailable: z.boolean(),
+});
+export type FavoriteItem = z.infer<typeof favoriteItem>;
+
+export const favoritesResponse = z.object({
+  items: z.array(favoriteItem),
+  next_cursor: z.number().int().nullable(),
+  total: z.number().int(),
+});
+export type FavoritesResponse = z.infer<typeof favoritesResponse>;
+
 
 export const uploadResponse = z.object({
   id: z.number().int(),

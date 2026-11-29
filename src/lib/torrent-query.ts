@@ -62,6 +62,8 @@ type SummaryRow = {
   anonymous: number;
   hot: number;
   dead_at: number | null;
+  /** 由 `favoriteCountsFor` 批量填充，不来自 SQL 列。 */
+  favorite_count?: number;
 };
 
 const SUMMARY_COLUMNS = [
@@ -100,6 +102,7 @@ function toSummary(
   tags: string[],
   viewerId: number | null,
   promoFor: PromoResolver = identityPromo,
+  favoriteCount = 0,
 ): TorrentSummary {
   return toTorrentSummary(
     {
@@ -129,6 +132,7 @@ function toSummary(
     tags,
     viewerId !== null && row.uploader_id !== null && Number(row.uploader_id) === viewerId,
     promoFor(row.promo, Number(row.size)),
+    favoriteCount,
   );
 }
 
@@ -150,6 +154,30 @@ export function promoResolverFrom(policy: PromoPolicy, now = Date.now()): PromoR
       now,
       policy,
     });
+}
+
+/**
+ * 批量统计收藏数。
+ *
+ * 放在批量查询里而不是每行子查询：列表页一次会返回 20 条，
+ * 逐行 count 会变成 20 次额外查询。
+ */
+async function favoriteCountsFor(db: Db, ids: number[]): Promise<Map<number, number>> {
+  const output = new Map<number, number>();
+  if (ids.length === 0) return output;
+
+  const rows = await db
+    .selectFrom("favorites")
+    .select(["torrent_id"])
+    .select((eb) => eb.fn.countAll<number>().as("count"))
+    .where("torrent_id", "in", ids)
+    .groupBy("torrent_id")
+    .execute();
+
+  for (const row of rows) {
+    output.set(Number(row.torrent_id), Number(row.count));
+  }
+  return output;
 }
 
 async function tagsFor(db: Db, ids: number[]): Promise<Map<number, string[]>> {
@@ -230,7 +258,19 @@ export async function listTorrents(
   const page = rows.slice(0, filters.limit);
   const tags = await tagsFor(db, page.map((row) => Number(row.id)));
 
-  const items = page.map((row) => toSummary(row, tags.get(Number(row.id)) ?? [], viewerId, promoFor));
+  const favorites = await favoriteCountsFor(
+    db,
+    page.map((row) => Number(row.id)),
+  );
+  const items = page.map((row) =>
+    toSummary(
+      row,
+      tags.get(Number(row.id)) ?? [],
+      viewerId,
+      promoFor,
+      favorites.get(Number(row.id)) ?? 0,
+    ),
+  );
   const nextCursor =
     filters.sort === "added_desc" && rows.length > filters.limit
       ? String(page[page.length - 1]?.id ?? "")
@@ -276,7 +316,7 @@ export async function loadTorrentDetail(
 
   if (!row) return null;
 
-  const [tags, files, relatedRows] = await Promise.all([
+  const [tags, files, relatedRows, favoriteCounts] = await Promise.all([
     tagsFor(db, [id]),
     filesFor(db, id),
     db
@@ -292,6 +332,7 @@ export async function loadTorrentDetail(
       .orderBy("t.created_at", "desc")
       .limit(6)
       .execute(),
+    favoriteCountsFor(db, [id]),
   ]);
 
   const relatedTagMap = await tagsFor(
@@ -299,7 +340,13 @@ export async function loadTorrentDetail(
     relatedRows.map((related) => Number(related.id)),
   );
 
-  const summary = toSummary(row, tags.get(id) ?? [], viewerId, promoFor);
+  const summary = toSummary(
+    row,
+    tags.get(id) ?? [],
+    viewerId,
+    promoFor,
+    favoriteCounts.get(id) ?? 0,
+  );
 
   return {
     ...summary,

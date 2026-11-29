@@ -74,6 +74,7 @@ describe("migrations", () => {
         { version: 44, name: "tracker_observability" },
         { version: 45, name: "checkin" },
         { version: 46, name: "medals" },
+        { version: 47, name: "favorites" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();
