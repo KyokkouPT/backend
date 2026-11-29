@@ -89,6 +89,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
         { key: "me-seeding", href: "/me/seeding", label: "做种", icon: "upload" },
         { key: "me-leeching", href: "/me/leeching", label: "下载", icon: "download" },
         { key: "me-bonus", href: "/me/bonus", label: "魔力值", icon: "sparkles" },
+        { key: "me-favorites", href: "/me/favorites", label: "收藏", icon: "star" },
         { key: "me-invite", href: "/me/invite", label: "邀请", icon: "users" },
         { key: "assessments", href: "/assessments", label: "考核任务", icon: "clipboard-check" },
         { key: "upload", href: "/upload", label: "发布", icon: "upload" },
