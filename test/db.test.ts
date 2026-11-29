@@ -73,6 +73,7 @@ describe("migrations", () => {
         { version: 43, name: "torrent_hot" },
         { version: 44, name: "tracker_observability" },
         { version: 45, name: "checkin" },
+        { version: 46, name: "medals" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

@@ -8,6 +8,7 @@ import { expireUserWarnings } from "./user-warnings.js";
 import { runPromoExpiry } from "./promo-expiry.js";
 import { recomputeHot } from "./hot.js";
 import { pruneAnnounceLogs, runDeadTorrentCleanup } from "../tracker/policy.js";
+import { expireWornMedals } from "./medals.js";
 import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
@@ -172,6 +173,9 @@ async function runJob(job: JobState): Promise<void> {
       if (dead.marked > 0 || dead.deleted > 0) logger?.info(dead, "dead torrents processed");
       const prunedLogs = await pruneAnnounceLogs(db);
       if (prunedLogs > 0) logger?.info({ prunedLogs }, "announce logs pruned");
+      // 过期勋章不再占佩戴位。
+      const expiredMedals = await expireWornMedals(db);
+      if (expiredMedals > 0) logger?.info({ expiredMedals }, "expired medals unworn");
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

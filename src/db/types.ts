@@ -323,6 +323,39 @@ export interface PromoPolicyTable {
   policy_json: string;
 }
 
+export interface MedalsTable {
+  id: Generated<number>;
+  slug: string;
+  name: string;
+  description: string | null;
+  color: string | null;
+  /** 魔力产出乘数；1 表示无加成。 */
+  bonus_multiplier: number;
+  /** 有效期天数；0 表示永久。 */
+  duration_days: number;
+  enabled: number;
+  display_order: number;
+  created_at: number;
+}
+
+export interface UserMedalsTable {
+  id: Generated<number>;
+  user_id: number;
+  medal_id: number;
+  granted_at: number;
+  /** null 表示永久。 */
+  expires_at: number | null;
+  worn: number;
+  source: string;
+  note: string | null;
+}
+
+export interface MedalPolicyTable {
+  id: number;
+  revision: number;
+  policy_json: string;
+}
+
 export interface CheckinPolicyTable {
   id: number;
   revision: number;
@@ -717,6 +750,9 @@ export interface Database {
   tracker_urls: TrackerUrlsTable;
   checkin_policy: CheckinPolicyTable;
   checkin_records: CheckinRecordsTable;
+  medals: MedalsTable;
+  user_medals: UserMedalsTable;
+  medal_policy: MedalPolicyTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;

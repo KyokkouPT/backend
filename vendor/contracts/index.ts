@@ -515,6 +515,117 @@ export const checkinMakeupBody = z.object({
 });
 export type CheckinMakeupBody = z.infer<typeof checkinMakeupBody>;
 
+/* ============================ 勋章 ============================ */
+
+/**
+ * 勋章定义。
+ *
+ * `bonus_multiplier` 是魔力产出的乘数（1 表示无加成）。
+ * 只有**佩戴中**的勋章生效，佩戴数量受策略的 `max_wear` 限制。
+ */
+export const medal = z.object({
+  id: z.number().int(),
+  slug: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  color: z.string().nullable(),
+  /** 魔力产出乘数；1 表示无加成。 */
+  bonus_multiplier: z.number(),
+  /** 有效期天数；0 表示永久。 */
+  duration_days: z.number().int(),
+  enabled: z.boolean(),
+  display_order: z.number().int(),
+});
+export type Medal = z.infer<typeof medal>;
+
+export const medalsResponse = z.object({ items: z.array(medal) });
+export type MedalsResponse = z.infer<typeof medalsResponse>;
+
+export const createMedalBody = z.object({
+  slug: z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, "只能使用小写字母、数字与连字符"),
+  name: z.string().min(1).max(64),
+  description: z.string().max(500).optional(),
+  color: z.string().max(32).optional(),
+  bonus_multiplier: z.number().min(1).max(10).default(1),
+  duration_days: z.number().int().min(0).max(3650).default(0),
+  display_order: z.number().int().min(0).max(999).optional(),
+});
+export type CreateMedalBody = z.infer<typeof createMedalBody>;
+
+export const updateMedalBody = z.object({
+  name: z.string().min(1).max(64).optional(),
+  description: z.string().max(500).nullable().optional(),
+  color: z.string().max(32).nullable().optional(),
+  bonus_multiplier: z.number().min(1).max(10).optional(),
+  duration_days: z.number().int().min(0).max(3650).optional(),
+  enabled: z.boolean().optional(),
+  display_order: z.number().int().min(0).max(999).optional(),
+});
+export type UpdateMedalBody = z.infer<typeof updateMedalBody>;
+
+/** 用户持有的勋章。 */
+export const userMedal = z.object({
+  medal: medal,
+  granted_at: z.number(),
+  /** null 表示永久。 */
+  expires_at: z.number().nullable(),
+  worn: z.boolean(),
+  source: z.string(),
+});
+export type UserMedal = z.infer<typeof userMedal>;
+
+export const userMedalsResponse = z.object({
+  items: z.array(userMedal),
+  /** 最多可佩戴数量。 */
+  max_wear: z.number().int(),
+  /** 当前佩戴数量。 */
+  worn_count: z.number().int(),
+});
+export type UserMedalsResponse = z.infer<typeof userMedalsResponse>;
+
+export const grantMedalBody = z.object({
+  username: z.string().min(1).max(64),
+  medal_slug: z.string().min(1).max(32),
+  /** 覆盖勋章默认有效期；不传则用勋章定义的 `duration_days`。 */
+  duration_days: z.number().int().min(0).max(3650).optional(),
+  note: z.string().max(200).optional(),
+});
+export type GrantMedalBody = z.infer<typeof grantMedalBody>;
+
+export const revokeMedalBody = z.object({
+  username: z.string().min(1).max(64),
+  medal_slug: z.string().min(1).max(32),
+});
+export type RevokeMedalBody = z.infer<typeof revokeMedalBody>;
+
+export const wearMedalBody = z.object({
+  medal_slug: z.string().min(1).max(32),
+  worn: z.boolean(),
+});
+export type WearMedalBody = z.infer<typeof wearMedalBody>;
+
+export const medalPolicy = z.object({
+  enabled: z.boolean(),
+  /** 最多同时佩戴几个；超出时拒绝。 */
+  max_wear: z.number().int().min(1).max(20),
+});
+export type MedalPolicy = z.infer<typeof medalPolicy>;
+
+export const medalPolicyResponse = z.object({
+  policy: medalPolicy,
+  revision: z.number().int(),
+});
+export type MedalPolicyResponse = z.infer<typeof medalPolicyResponse>;
+
+export const updateMedalPolicyBody = medalPolicy.partial().extend({
+  revision: z.number().int(),
+});
+export type UpdateMedalPolicyBody = z.infer<typeof updateMedalPolicyBody>;
+
 /* ============================ Tracker 运营 ============================ */
 
 export const trackerPolicy = z.object({

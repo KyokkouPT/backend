@@ -5,6 +5,7 @@ import type { UsersTable } from "../db/types.js";
 import { loadSettings } from "./settings.js";
 import { evaluateFormula, FormulaError, type FormulaEvaluation } from "./bonus-formula.js";
 import { loadBonusContexts, type BonusUserContext } from "./bonus-context.js";
+import { medalMultipliers } from "./medals.js";
 
 type UserRow = Selectable<UsersTable>;
 
@@ -139,6 +140,8 @@ export async function runBonusSettlement(
     users += idList.length;
 
     const contexts = await loadBonusContexts(db, idList, now);
+    // 勋章乘数一次批量查出：结算循环里逐人查库会成为瓶颈。
+    const medalMap = await medalMultipliers(db, idList, now);
     const ledgerRows: {
       user_id: number;
       kind: string;
@@ -163,7 +166,10 @@ export async function runBonusSettlement(
       }
       try {
         const evaluation = evaluateFormula(formula, context);
-        const delta = evaluation.result * hours;
+        // 勋章加成在公式结果之后相乘：公式仍只管基础产出，
+        // 勋章是独立维度，改公式不该影响已发勋章的收益。
+        const multiplier = medalMap.get(id) ?? 1;
+        const delta = evaluation.result * hours * multiplier;
         if (!Number.isFinite(delta)) {
           failed += 1;
           continue;
@@ -286,6 +292,8 @@ export async function runSeedPointsSettlement(
     users += idList.length;
 
     const contexts = await loadBonusContexts(db, idList, now);
+    // 勋章乘数一次批量查出：结算循环里逐人查库会成为瓶颈。
+    const medalMap = await medalMultipliers(db, idList, now);
     const updates: { id: number; delta: number }[] = [];
     for (const id of idList) {
       const context = contexts.get(id);
@@ -299,7 +307,10 @@ export async function runSeedPointsSettlement(
       }
       try {
         const evaluation = evaluateFormula(formula, context);
-        const delta = evaluation.result * hours;
+        // 勋章加成在公式结果之后相乘：公式仍只管基础产出，
+        // 勋章是独立维度，改公式不该影响已发勋章的收益。
+        const multiplier = medalMap.get(id) ?? 1;
+        const delta = evaluation.result * hours * multiplier;
         if (!Number.isFinite(delta)) {
           failed += 1;
           continue;
