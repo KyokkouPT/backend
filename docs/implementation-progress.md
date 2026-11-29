@@ -395,3 +395,22 @@
 - **修掉一个缓存缺陷**：`/me/bonus` 在 Next dev 模式下会缓存 RSC 结果，签到后立刻刷新仍显示旧状态（streak 1 而非 7）。给页面加 `fetchCache = "force-no-store"` 明确声明不可缓存。生产构建下 `force-dynamic` 本已足够，但 dev 模式会误导验收，所以显式声明。
 - 截图：`_screenshots/e1-checkin-policy.png`、`e1-checkin-enabled.png`、`e1-checkin-user.png`、`e1-checkin-done.png`、`e1-checkin-streak.png`、`e1-checkin-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - E 阶段剩余：勋章、收藏/好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
+
+## E2 勋章（2026-11-28）
+
+- 提交：backend `462bd2f` + `a80c2c4` / frontend `3dac322`。
+- 迁移046新增 `medals`、`user_medals`（`(user_id, medal_id)` 唯一）、`medal_policy`（默认关闭，佩戴上限默认 3）。
+- **同一勋章不重复持有**：重复发放按「续期」处理（取较晚的过期时间；永久不会退化成有期限），不插新行 —— 否则佩戴状态与过期时间会有多份真相。
+- **加成按乘数相乘**：两枚 ×1.1 等于 ×1.21，与站内促销/等级倍率语义一致。只有「佩戴中 + 未过期 + 勋章启用」的条目参与。
+- 加乘位置在**公式结果之后**相乘（`bonus.ts` 两处结算路径）：公式仍只管基础产出，改公式不该影响已发勋章的收益。
+- 佩戴上限精确到边界：达到上限拒绝并返回当前上限，不静默替换最早佩戴的勋章 —— 用户应明确知道自己换下了什么。
+- 策略关闭时乘数恒为 1，且不能佩戴（关闭意味着整体失效，而非保留已发效果）。
+- 过期处理：定时任务 `expireWornMedals` 取消过期勋章的佩戴，避免过期勋章继续占佩戴位。
+- 接口：`GET /me/medals`、`PUT /me/medals/wear`、`GET /users/:name/medals`（公开只返回佩戴中）、`GET/POST /staff/medals`、`PUT /staff/medals/:slug`、`POST /staff/medals/grant`、`POST /staff/medals/revoke`、`GET/PUT /staff/medal-policy`。
+- 测试：`test/medals.test.ts` 18 项，覆盖策略默认值与越界收敛/冲突、slug 重复、更新、首次发放与续期（含永久不退化成有期限）、撤销与重复撤销、佩戴上限边界、乘数相乘与未佩戴不计、策略关闭恒为 1、停用勋章立即不参与、过期不能佩戴且乘数归 1、公开主页只暴露佩戴中、接口权限与 CSRF。
+- **修掉一个测试隔离缺陷**：勋章用例共享同一测试库，佩戴位会跨用例累积导致误报 `wear_limit_reached`。加 `beforeEach` 清空该用户持有记录；另有一条用例依赖前序数据，改为自己造数据。
+- Docker 后端 typecheck、49 文件 385 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-e2.db`，原生 31181/31182，原站未触碰）：ego-browser 验证管理页四板块齐全且默认关闭、启用后用真实键入创建 ×1.2 勋章并发放给 axue、用户设置页出现「我的勋章」与「佩戴 0/3」、点佩戴后显示「佩戴中」与「魔力产出 ×1.20」、`medalMultiplier` 实测 axue=1.2 其余=1、关闭策略后回到 1、390px 无横向溢出。
+- 截图：`_screenshots/e2-medals-admin.png`、`e2-medal-created.png`、`e2-medal-granted.png`、`e2-medals-user.png`、`e2-medal-worn.png`、`e2-medals-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 环境记录：本轮 Docker 拉取 npm 包时多次 `ECONNRESET`，改用不重装依赖的临时 compose（复用 `kyokkoupt-test_backend_node_modules` 卷 + 重新链接 `vendor/contracts`）跑完四库矩阵；已确认 MySQL/MariaDB/PostgreSQL 三个真实执行。临时 compose 文件已删除，未提交。
+- E 阶段剩余：收藏/好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
