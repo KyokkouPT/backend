@@ -161,6 +161,8 @@ export interface UsersTable {
   class_locked_until: number | null;
   custom_title: string | null;
   demote_due_at: number | null;
+  /** 彩虹 ID：1 表示已购买，用户名用渐变色显示（纯装饰）。有库默认值 0。 */
+  rainbow_id: Generated<number>;
 }
 
 export interface ClassesTable {

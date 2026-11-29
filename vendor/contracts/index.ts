@@ -1527,6 +1527,7 @@ export const exchangeType = z.enum([
   "gift_bonus",
   "username_change",
   "hnr_clear",
+  "rainbow_id",
   "invite_sell",
   "upload_sell",
 ]);
@@ -1809,6 +1810,8 @@ export const userProfile = z.object({
   seeding_count: z.number().int().nullable(),
   published_visible: z.boolean(),
   custom_title: z.string().nullable(),
+  /** 彩虹 ID：购买后用户名用渐变色显示（纯装饰）。 */
+  rainbow_id: z.boolean(),
   published: z.array(torrentSummary),
 });
 export type UserProfile = z.infer<typeof userProfile>;

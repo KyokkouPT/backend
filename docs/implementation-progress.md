@@ -788,3 +788,40 @@ result = result * (1 + 0.05 * harem_seeding)
 - 四库矩阵 54 文件 486 测试通过；前端 typecheck + build 通过；
   DSL 编辑器的快捷插入按钮增加 `harem_count` / `harem_seeding`。
 - `docs/22-bonus-formula-dsl.md` §2.3 补充两个变量与推荐写法。
+
+## E6-c · 彩虹 ID（schema 51）
+
+### 缺口
+docs/29 §13.7：NexusPHP 商店 22 种商品里有「彩虹 ID（用户名渐变）」，
+本项目商店 10 种类型里没有。属于纯装饰项，代价 S。
+
+### 本次补齐
+- 迁移 `051_user_rainbow`：`users.rainbow_id integer not null default 0`
+  （用 int 而非 bool，与项目其它开关列一致，将来扩成多档不用改列）。
+  `types.ts` 里声明为 `Generated<number>`，避免所有 `insertInto("users")` 都要补字段。
+- 商店类型新增 `rainbow_id`（buy，无数量参数）：
+  - 已拥有时返回 400 `already_owned`，**不静默扣费**；
+  - 一次扣款 + 置位，走既有 `redemptions` / `bonus_ledger` / 审计。
+- 契约：`exchangeType` 增加 `rainbow_id`；`userProfile` 增加 `rainbow_id: boolean`。
+- 前端：商店商品类型下拉与标签增加「彩虹 ID（用户名渐变）」；
+  该类型不显示数量输入框；个人主页用户名加 `.rainbow-name` 渐变。
+- 样式：`background-clip: text` + 6s 渐变动画；
+  `prefers-reduced-motion` 下停动画，`@supports not (background-clip: text)` 退回单色 ——
+  不支持时不至于变成透明文字（这是该写法最常见的翻车点）。
+- 测试：`shop.test.ts` 增加 2 项（购买置位且扣款、重复购买 400 `already_owned`；
+  `/users/:name` 返回 `rainbow_id: true`）；`db.test.ts` / `database-matrix.test.ts` 注册 051；
+  `security.test.ts` schema_version → 51。
+- 四库矩阵 54 文件 488 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：`/me/bonus` 出现「彩虹 ID」→ 兑换成功（余额 5000 → 4500）→
+  `/user/3` 用户名带 `rainbow-name` 且 `background-clip: text` 生效。
+  截图 `_screenshots/e6-rainbow-id.png`（未做视觉复核）。
+
+### 踩坑
+- 起后端时旧进程仍占用 31001，新进程 `EADDRINUSE` 后**静默退出**，
+  于是测到的是旧库（无商品）→ 误以为兑换 404 是代码问题。
+  结论：起服务后要确认端口是**新进程**在监听（看日志有没有 EADDRINUSE）。
+
+### 未做（有意）
+- **自助解封**（`self_enable`）：本项目已有申诉系统，封禁用户走申诉由站务判断；
+  再开一条"花魔力即可解封"会绕过站务判断，且封禁用户无法登录，需要另建免登录入口。
+  这是产品决策，不在本轮自行实现。

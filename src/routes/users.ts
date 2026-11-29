@@ -120,6 +120,7 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
         seeding_count: seedingCount,
         published_visible: publishedVisible,
         custom_title: user.custom_title ?? null,
+        rainbow_id: Number(user.rainbow_id ?? 0) === 1,
         published,
       });
     }

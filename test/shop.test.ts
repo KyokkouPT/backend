@@ -73,6 +73,7 @@ beforeAll(async () => {
   await createItem({ key: "shop_gift", name: "送礼", direction: "buy", type: "gift_bonus", amount: 100, price: 110, params: { fee_ratio: 0.1 } });
   await createItem({ key: "shop_username", name: "改名", direction: "buy", type: "username_change", price: 60 });
   await createItem({ key: "shop_hnr", name: "H&R 机会", direction: "buy", type: "hnr_clear", amount: 2, price: 80 });
+  await createItem({ key: "shop_rainbow", name: "彩虹 ID", direction: "buy", type: "rainbow_id", price: 500 });
   await createItem({ key: "shop_sell_invite", name: "卖邀请", direction: "sell", type: "invite_sell", amount: 1, price: 25 });
   await createItem({ key: "shop_sell_upload", name: "卖上传", direction: "sell", type: "upload_sell", amount: 5 * GB, price: 35 });
   await createItem({ key: "shop_stock", name: "限量", direction: "buy", type: "upload_add", amount: GB, price: 1, inventory: 1 });
@@ -297,5 +298,44 @@ describe("bonus shop exchange", () => {
       .executeTakeFirst();
     expect(refundLedger).toBeTruthy();
     expect(Number(refundLedger?.delta)).toBe(60);
+  });
+});
+
+describe("彩虹 ID", () => {
+  it("购买后置位，重复购买被拒", async () => {
+    const headers = { cookie: axue.cookieHeader, "x-csrf-token": axue.csrfToken };
+    const before = await user("axue");
+    expect(Number(before.rainbow_id)).toBe(0);
+
+    const first = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/me/exchange/shop_rainbow`,
+      headers,
+      payload: { idempotency_key: "rainbow-1" },
+    });
+    expect(first.statusCode).toBe(200);
+
+    const after = await user("axue");
+    expect(Number(after.rainbow_id)).toBe(1);
+    expect(Number(after.bonus)).toBeCloseTo(Number(before.bonus) - 500, 6);
+
+    const again = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/me/exchange/shop_rainbow`,
+      headers,
+      payload: { idempotency_key: "rainbow-2" },
+    });
+    expect(again.statusCode).toBe(400);
+    expect((again.json() as { code: string }).code).toBe("already_owned");
+  });
+
+  it("个人主页返回 rainbow_id", async () => {
+    const res = await ctx.app.inject({
+      method: "GET",
+      url: `${API_PREFIX}/users/axue`,
+      headers: { cookie: axue.cookieHeader },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { rainbow_id: boolean }).rainbow_id).toBe(true);
   });
 });

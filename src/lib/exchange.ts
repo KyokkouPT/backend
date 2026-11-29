@@ -23,6 +23,7 @@ export const EXCHANGE_TYPES: ExchangeType[] = [
   "gift_bonus",
   "username_change",
   "hnr_clear",
+  "rainbow_id",
   "invite_sell",
   "upload_sell",
 ];
@@ -36,6 +37,7 @@ const BUY_TYPES = new Set<ExchangeType>([
   "gift_bonus",
   "username_change",
   "hnr_clear",
+  "rainbow_id",
 ]);
 const SELL_TYPES = new Set<ExchangeType>(["invite_sell", "upload_sell"]);
 
@@ -550,6 +552,20 @@ async function applyType(
       })
       .execute();
     return { price, balance, recordParams: { amount, expires_at: expiresAt, price } };
+  }
+
+  if (type === "rainbow_id") {
+    if (Number(user.rainbow_id) === 1) {
+      throw new HttpProblem(400, "already_owned", "已经拥有彩虹 ID，无需重复购买");
+    }
+    balance -= price;
+    if (balance < 0) throw new HttpProblem(400, "insufficient_bonus", "魔力值不足");
+    await trx
+      .updateTable("users")
+      .set({ bonus: balance, rainbow_id: 1 })
+      .where("id", "=", user.id)
+      .execute();
+    return { price, balance, recordParams: { price } };
   }
 
   if (type === "invite_sell") {
