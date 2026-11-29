@@ -601,6 +601,90 @@ export async function pardonHnrObligations(
   return { pardoned, skipped };
 }
 
+/**
+ * 撤销豁免：把 `pardoned` 还原成应得的状态。
+ *
+ * 不需要额外记「豁免前状态」—— 按当前时间重新判定即可，结果唯一且可预测：
+ * - 考察期还没过 → 回到 `inspecting`（继续做种仍可达标）；
+ * - 已经过考察期 → 直接落 `unreached`（不给"撤销反而重新计时"的机会）。
+ *
+ * `seeded_seconds` 一直保留，不会因为豁免/撤销而变化，所以判定是准的。
+ */
+export async function revokeHnrPardon(
+  db: Kysely<Database>,
+  input: { ids: number[]; actorId: number; reason: string; now?: number },
+): Promise<{ revoked: number; skipped: { id: number; reason: string }[] }> {
+  const now = input.now ?? Date.now();
+  const reason = input.reason.trim();
+  if (reason.length < 2) {
+    throw new HttpProblem(400, "reason_required", "请填写撤销理由（至少 2 个字）");
+  }
+
+  let revoked = 0;
+  const skipped: { id: number; reason: string }[] = [];
+
+  for (const id of input.ids) {
+    const row = await db
+      .selectFrom("hnr_obligations")
+      .select(["id", "status", "deadline_at", "user_id", "torrent_id"])
+      .where("id", "=", id)
+      .executeTakeFirst();
+
+    if (!row) {
+      skipped.push({ id, reason: "记录不存在" });
+      continue;
+    }
+    if (row.status !== "pardoned") {
+      skipped.push({ id, reason: "该记录未豁免，无需撤销" });
+      continue;
+    }
+
+    const expired = Number(row.deadline_at) <= now;
+    const nextStatus = expired ? "unreached" : "inspecting";
+
+    const changed = await db.transaction().execute(async (trx) => {
+      const updated = await trx
+        .updateTable("hnr_obligations")
+        .set({
+          status: nextStatus,
+          resolved_at: expired ? now : null,
+          pardoned_by: null,
+          pardon_reason: null,
+        })
+        .where("id", "=", id)
+        .where("status", "=", "pardoned")
+        .executeTakeFirst();
+
+      if (Number(updated?.numUpdatedRows ?? 0) === 0) return false;
+
+      await trx
+        .insertInto("audit_logs")
+        .values({
+          actor_id: input.actorId,
+          action: "hnr.pardon_revoke",
+          target_type: "hnr_obligation",
+          target_id: String(id),
+          detail_json: JSON.stringify({
+            reason,
+            restored_status: nextStatus,
+            user_id: Number(row.user_id),
+            torrent_id: Number(row.torrent_id),
+          }),
+          ip: null,
+          created_at: now,
+        })
+        .execute();
+
+      return true;
+    });
+
+    if (changed) revoked += 1;
+    else skipped.push({ id, reason: "状态已变化，未处理" });
+  }
+
+  return { revoked, skipped };
+}
+
 /** 我的 H&R 列表。 */
 export async function listMyHnr(
   db: Kysely<Database>,

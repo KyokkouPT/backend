@@ -7,6 +7,8 @@ import {
   hnrPardonBulkResponse,
   hnrPardonBody,
   hnrPoliciesResponse,
+  hnrRevokeBulkBody,
+  hnrRevokeBulkResponse,
   myHnrResponse,
   updateHnrPolicyBody,
 } from "@kyokkou/contracts";
@@ -19,6 +21,7 @@ import {
   listHnrPolicies,
   listMyHnr,
   pardonHnrObligations,
+  revokeHnrPardon,
   saveHnrPolicy,
   settleHnr,
 } from "../lib/hnr.js";
@@ -190,6 +193,42 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
         pardoned: result.pardoned,
         skipped: result.skipped,
       });
+    });
+
+    app.post(`${API_PREFIX}/staff/hnr/obligations/:id/revoke`, async (request) => {
+      const auth = requireUsers(request);
+      assertCsrf(request, auth.session);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("hnr_not_found", "H&R 记录不存在");
+
+      const body = parseOrThrow(hnrPardonBody, request.body ?? {});
+
+      const result = await revokeHnrPardon(db, {
+        ids: [id],
+        actorId: Number(auth.user.id),
+        reason: body.reason,
+      });
+
+      if (result.revoked === 0) {
+        const skipped = result.skipped[0];
+        throw new HttpProblem(409, "hnr_not_revoked", skipped?.reason ?? "未能撤销该豁免");
+      }
+
+      return { ok: true, revoked: 1, skipped: result.skipped };
+    });
+
+    app.post(`${API_PREFIX}/staff/hnr/obligations/revoke-bulk`, async (request) => {
+      const auth = requireUsers(request);
+      assertCsrf(request, auth.session);
+      const body = parseOrThrow(hnrRevokeBulkBody, request.body ?? {});
+
+      const result = await revokeHnrPardon(db, {
+        ids: body.ids,
+        actorId: Number(auth.user.id),
+        reason: body.reason,
+      });
+
+      return hnrRevokeBulkResponse.parse({ revoked: result.revoked, skipped: result.skipped });
     });
 
     /** 手动跑一次结算，方便运营改完策略后立刻看到结果。 */

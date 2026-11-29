@@ -1089,6 +1089,27 @@ export const hnrPardonBulkResponse = z.object({
 });
 export type HnrPardonBulkResponse = z.infer<typeof hnrPardonBulkResponse>;
 
+/**
+ * 撤销豁免。
+ *
+ * 恢复成哪个状态由**当前时间**决定，不由"豁免前是什么"决定：
+ * 考察期没过 → `inspecting`，已过 → `unreached`。
+ * 因此历史遗留的 `pardoned` 记录也能撤销，不需要额外存旧状态。
+ */
+export const hnrRevokeBulkBody = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(200),
+  reason: z.string().min(2).max(200),
+});
+export type HnrRevokeBulkBody = z.infer<typeof hnrRevokeBulkBody>;
+
+export const hnrRevokeBulkResponse = z.object({
+  revoked: z.number().int(),
+  skipped: z.array(
+    z.object({ id: z.number().int(), reason: z.string() }),
+  ),
+});
+export type HnrRevokeBulkResponse = z.infer<typeof hnrRevokeBulkResponse>;
+
 /** 我的 H&R（用户视角）。 */
 export const myHnrResponse = z.object({
   items: z.array(

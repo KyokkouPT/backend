@@ -703,3 +703,26 @@
 - ego-browser 验证：填 `3, 2` + 勾 VIP → 保存成功，`exempt_json = {"users":[2,3],"classes":["vip"]}`，
   审计记录同值，页面回显「当前：2 root、3 axue」；填 `999999` → 显示「用户不存在：999999」且不提交。
   截图 `_screenshots/e7-hnr-exemptions.png`、`e7-hnr-exempt-error.png`。
+
+### 补记 · 撤销豁免（schema 未变，仍为 50）
+- 原来豁免是**单向**的：`status` 改成 `pardoned` 就再也回不去。
+- `revokeHnrPardon(db, { ids, actorId, reason })`：
+  - **不存「豁免前状态」**，按当前时间重新判定 —— 考察期没过回 `inspecting`，
+    已过直接落 `unreached`。理由：结果唯一可预测，且历史遗留的 `pardoned` 记录也能撤销
+    （存旧状态的话，迁移前的记录就永远撤销不了）。
+  - `seeded_seconds` 全程不动，判定依据准确。
+  - 清空 `pardoned_by` / `pardon_reason`，撤销动作本身进审计（`hnr.pardon_revoke`，
+    记 `restored_status`），豁免→撤销→再豁免 全程可追。
+  - 非 `pardoned` 记录、重复撤销都进 `skipped`，不报错中断批量。
+- 接口：`POST /staff/hnr/obligations/:id/revoke`、`POST /staff/hnr/obligations/revoke-bulk`
+  （`staff.users` + CSRF + 审计）。
+- 测试新增 7 项：未超期回 `inspecting`、超期落 `unreached`、做种秒数不变、
+  未豁免记录不能撤销、重复撤销 skipped、理由太短 400、接口单条/批量/409/403。
+- **又修掉一个 UI 陷阱**：豁免后理由会被清空，于是「撤销」按钮处于 disabled，
+  点下去**毫无反应**。改为按钮不再因「理由没填」而 disabled，点击时给出可见报错
+  `请填写撤销理由（至少 2 个字）`；行内按钮保留 `acting` 与状态判断。
+- 四库矩阵 477 项通过；前端 typecheck + build 通过。
+- ego-browser 验证：豁免 → 行尾按钮变「撤销」→ 空理由点击得到可见报错 →
+  填理由撤销成功（提示「已撤销 1 条豁免。」，状态回到「考察中」，计数 `已豁免 0`）→
+  另用已超期记录验证撤销后直接是「未达标」且 `resolved_at` 非空、`pardon_reason` 已清空。
+  截图 `_screenshots/e7-hnr-revoke-before.png`、`e7-hnr-revoked.png`。

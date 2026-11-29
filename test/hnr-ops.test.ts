@@ -9,6 +9,7 @@ import {
   listHnrPolicies,
   listMyHnr,
   pardonHnrObligations,
+  revokeHnrPardon,
   saveHnrPolicy,
 } from "../src/lib/hnr.js";
 import { createTestContext, login, TEST_PASSWORD, type LoggedIn, type TestContext } from "./helpers.js";
@@ -810,5 +811,146 @@ describe("豁免名单（按用户 + 按等级）", () => {
       .where("torrent_id", "=", torrent.id)
       .executeTakeFirstOrThrow();
     expect(row.status).toBe("reached");
+  });
+});
+
+describe("撤销豁免", () => {
+  it("考察期未过 → 回到考察中", async () => {
+    const id = await insertObligation({ status: "inspecting", deadlineOffsetMs: 3 * 86_400_000 });
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+
+    const result = await revokeHnrPardon(ctx.db, {
+      ids: [id],
+      actorId: admin.userId,
+      reason: "豁免错了",
+    });
+    expect(result.revoked).toBe(1);
+
+    const row = await ctx.db
+      .selectFrom("hnr_obligations")
+      .select(["status", "resolved_at", "pardoned_by", "pardon_reason"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("inspecting");
+    expect(row.resolved_at).toBeNull();
+    expect(row.pardoned_by).toBeNull();
+    expect(row.pardon_reason).toBeNull();
+
+    const audit = await ctx.db
+      .selectFrom("audit_logs")
+      .select("detail_json")
+      .where("action", "=", "hnr.pardon_revoke")
+      .where("target_id", "=", String(id))
+      .executeTakeFirst();
+    expect(audit?.detail_json).toContain("inspecting");
+  });
+
+  it("考察期已过 → 直接落未达标（不给重新计时的机会）", async () => {
+    const id = await insertObligation({ status: "unreached", deadlineOffsetMs: -86_400_000 });
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+
+    const result = await revokeHnrPardon(ctx.db, {
+      ids: [id],
+      actorId: admin.userId,
+      reason: "撤销",
+    });
+    expect(result.revoked).toBe(1);
+
+    const row = await ctx.db
+      .selectFrom("hnr_obligations")
+      .select(["status", "resolved_at"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("unreached");
+    expect(row.resolved_at).not.toBeNull();
+  });
+
+  it("做种秒数不受豁免/撤销影响", async () => {
+    const id = await insertObligation({
+      status: "inspecting",
+      seededSeconds: 1234,
+      deadlineOffsetMs: 86_400_000,
+    });
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+    await revokeHnrPardon(ctx.db, { ids: [id], actorId: admin.userId, reason: "撤销" });
+
+    const row = await ctx.db
+      .selectFrom("hnr_obligations")
+      .select("seeded_seconds")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(Number(row.seeded_seconds)).toBe(1234);
+  });
+
+  it("未豁免的记录不能撤销；重复撤销进 skipped", async () => {
+    const id = await insertObligation({ status: "inspecting" });
+
+    const notPardoned = await revokeHnrPardon(ctx.db, {
+      ids: [id],
+      actorId: admin.userId,
+      reason: "撤销",
+    });
+    expect(notPardoned.revoked).toBe(0);
+    expect(notPardoned.skipped[0]?.reason).toContain("未豁免");
+
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+    await revokeHnrPardon(ctx.db, { ids: [id], actorId: admin.userId, reason: "撤销一次" });
+    const again = await revokeHnrPardon(ctx.db, { ids: [id], actorId: admin.userId, reason: "再撤销" });
+    expect(again.revoked).toBe(0);
+    expect(again.skipped[0]?.reason).toContain("未豁免");
+  });
+
+  it("理由太短被拒", async () => {
+    const id = await insertObligation({ status: "inspecting" });
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+    await expect(
+      revokeHnrPardon(ctx.db, { ids: [id], actorId: admin.userId, reason: "x" }),
+    ).rejects.toMatchObject({ code: "reason_required" });
+  });
+
+  it("接口：单条撤销、重复 409、缺 CSRF 403", async () => {
+    const id = await insertObligation({ status: "inspecting", deadlineOffsetMs: 86_400_000 });
+    await pardonHnrObligations(ctx.db, { ids: [id], actorId: admin.userId, reason: "先豁免" });
+
+    const ok = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/staff/hnr/obligations/${String(id)}/revoke`,
+      headers: headers(admin),
+      payload: { reason: "撤销豁免测试" },
+    });
+    expect(ok.statusCode).toBe(200);
+
+    const again = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/staff/hnr/obligations/${String(id)}/revoke`,
+      headers: headers(admin),
+      payload: { reason: "再撤销一次" },
+    });
+    expect(again.statusCode).toBe(409);
+
+    const noCsrf = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/staff/hnr/obligations/${String(id)}/revoke`,
+      headers: { cookie: admin.cookieHeader },
+      payload: { reason: "没有 csrf" },
+    });
+    expect(noCsrf.statusCode).toBe(403);
+  });
+
+  it("接口：批量撤销返回 revoked 与 skipped", async () => {
+    const a = await insertObligation({ status: "inspecting", deadlineOffsetMs: 86_400_000 });
+    const b = await insertObligation({ status: "unreached", deadlineOffsetMs: -1000 });
+    await pardonHnrObligations(ctx.db, { ids: [a, b], actorId: admin.userId, reason: "先豁免" });
+
+    const res = await ctx.app.inject({
+      method: "POST",
+      url: `${API_PREFIX}/staff/hnr/obligations/revoke-bulk`,
+      headers: headers(admin),
+      payload: { ids: [a, b, 999999], reason: "批量撤销" },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { revoked: number; skipped: unknown[] };
+    expect(body.revoked).toBe(2);
+    expect(body.skipped).toHaveLength(1);
   });
 });
