@@ -28,6 +28,7 @@ import { HttpProblem, conflict, notFound } from "../lib/problem.js";
 import { nextRunAt, reloadSchedulers } from "../lib/scheduler.js";
 import { loadSettings } from "../lib/settings.js";
 import { compileFormula, evaluateFormula, FormulaError, sampleFormula } from "../lib/bonus-formula.js";
+import { presetsFor } from "../lib/formula-presets.js";
 import { loadBonusContexts } from "../lib/bonus-context.js";
 import { parseOrThrow } from "../lib/validate.js";
 
@@ -241,6 +242,24 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           },
         },
       });
+    });
+
+    /**
+     * 预设模板：只读，套用后仍要正常保存。
+     *
+     * 权限跟"能打开这个编辑器"对齐（运营设置也可），不是 `staff.settings` ——
+     * 否则只有运营权限的站务会看到一个永远 403 的下拉框。
+     */
+    app.get(`${API_PREFIX}/staff/bonus/formula/presets`, async (request) => {
+      const auth = requireAuth(request);
+      if (
+        !auth.permissions.includes(PERMISSIONS.staffSettings) &&
+        !auth.permissions.includes(PERMISSIONS.staffOperations)
+      ) {
+        throw new HttpProblem(403, "forbidden", "没有权限");
+      }
+      const kind = (request.query as { kind?: unknown }).kind === "seed_points" ? "seed_points" : "bonus";
+      return { items: presetsFor(kind) };
     });
 
     app.post(`${API_PREFIX}/staff/bonus/formula/preview`, async (request) => {

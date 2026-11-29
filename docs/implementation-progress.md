@@ -726,3 +726,31 @@
   填理由撤销成功（提示「已撤销 1 条豁免。」，状态回到「考察中」，计数 `已豁免 0`）→
   另用已超期记录验证撤销后直接是「未达标」且 `resolved_at` 非空、`pardon_reason` 已清空。
   截图 `_screenshots/e7-hnr-revoke-before.png`、`e7-hnr-revoked.png`。
+
+## E6-a · 魔力值公式预设（schema 未变，仍为 50）
+
+### 缺口
+DSL 灵活但学习成本高：不懂表达式的站长只能一直用默认公式。docs/29 §7.7.64 建议给一组预设模板。
+
+### 本次补齐
+- `src/lib/formula-presets.ts`：4 套模板，每套同时提供 `bonus` 与 `seed_points` 两个版本
+  （做种积分不叠加捐赠/勋章倍率，所以「经典模式」两套文本不同）：
+  | key | 名称 | 口径 |
+  | --- | --- | --- |
+  | `classic` | 经典模式（NexusPHP 等价） | 体积 × 时间衰减 × 稀缺加权 + atan 软上限 |
+  | `decay_only` | 仅时间衰减（无软上限） | 同上但去掉 atan |
+  | `linear_seeders` | 简单线性（按做种数） | `seeders * 0.5` |
+  | `size_only` | 纯体积 | `sum(t.size_gb) * 1.5` |
+- 接口 `GET /staff/bonus/formula/presets?kind=bonus|seed_points`：
+  **权限与"能打开编辑器"对齐**（`staff.settings` 或 `staff.operations` 任一），
+  否则只有运营权限的站务会看到一个永远 403 的下拉框。
+- 前端 `BonusFormulaPanel` 增加「套用预设」下拉 + 套用按钮 + 一句话说明；
+  套用只填文本并提示"还未保存"，不隐式生效。
+- 测试 `test/formula-presets.test.ts` 6 项：每套都能编译（两种 kind）、
+  都能算出有限非负结果、线性预设结果等于 `seeders × 系数`、
+  纯体积结果与 `total_gb × 系数` 一致（顺带验证 `sum(t.size_gb) == total_gb`）、
+  kind 只换文本不换顺序、非法公式抛 `FormulaError`。
+- 验收：后端 54 文件 476 测试通过；前端 typecheck + build 通过；
+  ego-browser 走通「选简单线性 → 套用（提示未保存）→ 校验并预览（1 魔力值/小时）→ 保存」，
+  `site_settings.bonus.formula` 落库为该预设文本。
+  截图 `_screenshots/e6-presets.png`、`e6-presets-applied.png`（未做视觉复核）。

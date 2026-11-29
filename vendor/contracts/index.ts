@@ -982,6 +982,24 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ 公式预设 ============================ */
+
+/**
+ * 预设公式模板（只读）。
+ *
+ * 套用后仍要正常保存 → 校验 → 重算，不存在"点一下就生效"的捷径。
+ */
+export const formulaPreset = z.object({
+  key: z.string(),
+  name: z.string(),
+  description: z.string(),
+  formula: z.string(),
+});
+export type FormulaPreset = z.infer<typeof formulaPreset>;
+
+export const formulaPresetsResponse = z.object({ items: z.array(formulaPreset) });
+export type FormulaPresetsResponse = z.infer<typeof formulaPresetsResponse>;
+
 /* ============================ H&R 运营 ============================ */
 
 /**
