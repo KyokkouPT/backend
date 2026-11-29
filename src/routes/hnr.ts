@@ -71,6 +71,7 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
           section_slug: item.section_slug,
           section_name: item.section_name,
           enabled: item.enabled === 1,
+          include_rate: item.include_rate,
           min_download: item.min_download,
           seed_seconds: item.seed_seconds,
           deadline_days: item.deadline_days,
@@ -86,6 +87,7 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
       const saved = await saveHnrPolicy(db, {
         sectionSlug: body.section_slug,
         enabled: body.enabled,
+        includeRate: body.include_rate,
         minDownload: body.min_download,
         seedSeconds: body.seed_seconds,
         deadlineDays: body.deadline_days,
@@ -100,6 +102,7 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
           target_id: body.section_slug ?? "global",
           detail_json: JSON.stringify({
             enabled: body.enabled,
+            include_rate: body.include_rate,
             min_download: body.min_download,
             seed_seconds: body.seed_seconds,
             deadline_days: body.deadline_days,

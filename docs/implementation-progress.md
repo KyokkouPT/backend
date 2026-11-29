@@ -623,11 +623,16 @@
 ### 设计取舍
 - **豁免理由必填（≥2 字）**，与审核台/举报处理一致；`reached` 与已 `pardoned` 的返回 skipped 而不是报错，
   批量操作里「部分失败」不能中断其余记录。
-- **不在契约里暴露 `include_rate` / `exempt_json`**：这两列在表里存在（seed 写 `include_rate: 100`、
-  `exempt_json: null`），但 `evaluateHnr` 从未消费它们。NexusPHP 的语义是
-  `requiredDownloaded = torrent.size * include_rate`（`announce.php:559`，默认 1 倍），
-  和本项目的 `min_download` 绝对字节阈值是**两个不同维度**，照搬会让「触发条件」语义翻倍。
-  留着没接线等于给运营一个假旋钮，所以先不暴露，等明确语义后再一次性做（见下）。
+- **`include_rate` 接线为百分比，与 `min_download` 取较大值（两道门槛都要满足）**。
+  用户确认单位是「百分比、按种子自身大小」，所以 `requiredDownloaded = max(size * rate / 100, min_download)`。
+  两个参数因此各有明确分工：
+  - `include_rate`：按比例自适应大小（100 = 下完整颗种子才欠义务）；
+  - `min_download`：绝对下限，小种子不追究。
+  任一填 0 就等于关掉那道门槛；`include_rate` 超过 100 收敛到 100。
+  比例结果向上取整（`ceil`），避免 1/3 这类比例差一字节永远不触发。
+  实现是纯函数 `hnrDownloadThreshold(policy, torrentSize)`，可单测、不依赖 DB。
+- **`exempt_json` 仍未接线**：它是「按用户/等级豁免名单」，与本次的两个数值门槛是不同维度，
+  需要先定「按 uid、按等级、还是都支持」，不在本轮猜。
 - 策略只在**创建义务时**读取，已有义务保留创建时的 `required_seconds` / `deadline_at`，
   改策略不追溯历史 —— 已生效的处罚不能因为改配置而改变。
 
@@ -652,11 +657,20 @@
    改为先 `await reload()` 再 `setNotice(...)`。
 
 ### 未做 / 待决策
-- `include_rate`（完成率计入）与 `exempt_json`（按用户/等级豁免名单）**仍未接线**。
-  要做需要先定：`include_rate` 是 NexusPHP 的「种子大小倍数」还是百分数（本项目列名与默认值
-  `100` 两种解释都说得通），以及豁免名单按 uid、按等级还是两者都支持。
+- `exempt_json`（按用户/等级豁免名单）**仍未接线**：需要先定按 uid、按等级还是都支持。
 - 未做：按用户批量豁免（当前按记录 id）、H&R 申诉与站内信通知（未达标时自动发信）、
   H&R 排行/统计图、自动扣魔力值（当前只有消除卡手动清除）。
+
+### 补记 · include_rate 接线（schema 未变，仍为 50）
+- `evaluateHnr` 新增入参 `torrentSize`（由 `tracker/persist.ts` 传 `torrent.size`），
+  触发判定改为 `downloaded >= hnrDownloadThreshold(policy, torrentSize)`。
+- 契约 `hnrPolicy` / `updateHnrPolicyBody` 增加 `include_rate`（0–100 整数），
+  站务页策略卡片从 4 个字段变 5 个，提示文案写清「两个都要满足」、「0 = 关闭该门槛」。
+- 测试新增 7 项：两个门槛取较大值的两种情形、向上取整、任一为 0 的退化、
+  超 100 收敛、整链路（没下够比例不产生、下够了产生、绝对下限生效）。
+- 四库矩阵 463 项通过；前端 typecheck + build 通过；ego-browser 验证
+  全局 `100% / 10GB` → 改成 `40% / 0` 保存成功，DB 与审计记录一致
+  （`{"include_rate":40,"min_download":0,...}`），截图 `_screenshots/e7-hnr-include-rate.png`。
 
 ### E7 前端实现（frontend `ef9aa23`）
 - `/me/hnr`：`components/hnr-list.tsx` 展示状态、进度条（`seeded/required`）、应做种时长、

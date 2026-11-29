@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { API_PREFIX } from "@kyokkou/contracts";
 import {
+  evaluateHnr,
+  hnrDownloadThreshold,
   listHnrObligations,
   listHnrPolicies,
   listMyHnr,
@@ -112,6 +114,7 @@ describe("策略", () => {
     await saveHnrPolicy(ctx.db, {
       sectionSlug: null,
       enabled: true,
+      includeRate: 100,
       minDownload: 1024,
       seedSeconds: 7200,
       deadlineDays: 7,
@@ -128,6 +131,7 @@ describe("策略", () => {
     await saveHnrPolicy(ctx.db, {
       sectionSlug: "movie",
       enabled: true,
+      includeRate: 100,
       minDownload: 2048,
       seedSeconds: 3600,
       deadlineDays: 3,
@@ -147,6 +151,7 @@ describe("策略", () => {
       saveHnrPolicy(ctx.db, {
         sectionSlug: "no-such-section",
         enabled: true,
+        includeRate: 100,
         minDownload: 0,
         seedSeconds: 0,
         deadlineDays: 1,
@@ -381,6 +386,7 @@ describe("接口", () => {
       payload: {
         section_slug: "game",
         enabled: true,
+        include_rate: 100,
         min_download: 4096,
         seed_seconds: 1800,
         deadline_days: 5,
@@ -466,5 +472,101 @@ describe("接口", () => {
       .where("action", "=", "hnr.settle")
       .executeTakeFirst();
     expect(audit).toBeTruthy();
+  });
+});
+
+describe("触发门槛（完成率 + 最小下载量）", () => {
+  it("两个条件取较大值：比例门槛高时按比例", () => {
+    // 200GB 种子，100% → 要 200GB；min_download 10GB 更小，取 200GB
+    const size = 200 * 1024 ** 3;
+    expect(hnrDownloadThreshold({ include_rate: 100, min_download: 10 * 1024 ** 3 }, size)).toBe(size);
+  });
+
+  it("两个条件取较大值：绝对门槛高时按字节", () => {
+    // 300MB 种子，100% → 300MB；但 min_download 10GB 更大，取 10GB
+    const size = 300 * 1024 ** 2;
+    expect(hnrDownloadThreshold({ include_rate: 100, min_download: 10 * 1024 ** 3 }, size)).toBe(
+      10 * 1024 ** 3,
+    );
+  });
+
+  it("比例门槛向上取整，避免差一字节永远不触发", () => {
+    expect(hnrDownloadThreshold({ include_rate: 33, min_download: 0 }, 100)).toBe(33);
+    expect(hnrDownloadThreshold({ include_rate: 33, min_download: 0 }, 101)).toBe(34);
+  });
+
+  it("include_rate = 0 等于只按绝对字节；min_download = 0 等于只按比例", () => {
+    expect(hnrDownloadThreshold({ include_rate: 0, min_download: 500 }, 10 ** 12)).toBe(500);
+    expect(hnrDownloadThreshold({ include_rate: 50, min_download: 0 }, 1000)).toBe(500);
+    expect(hnrDownloadThreshold({ include_rate: 0, min_download: 0 }, 1000)).toBe(0);
+  });
+
+  it("include_rate 超过 100 被收敛到 100", () => {
+    expect(hnrDownloadThreshold({ include_rate: 500, min_download: 0 }, 1000)).toBe(1000);
+  });
+
+  async function policyFor(sectionId: number | null, patch: Record<string, number>): Promise<void> {
+    await ctx.db
+      .updateTable("hnr_policies")
+      .set(patch)
+      .where("section_id", sectionId === null ? "is" : "=", sectionId)
+      .execute();
+  }
+
+  async function freshTorrent(sectionId: number): Promise<{ id: number; size: number }> {
+    const row = await ctx.db
+      .selectFrom("torrents")
+      .select(["id", "size"])
+      .where("section_id", "=", sectionId)
+      .where("status", "=", "approved")
+      .where("deleted_at", "is", null)
+      .orderBy("id", "asc")
+      .executeTakeFirstOrThrow();
+    return { id: Number(row.id), size: Number(row.size) };
+  }
+
+  it("没下够比例不产生义务，下够了才产生", async () => {
+    const torrent = await freshTorrent(1);
+    await policyFor(1, { include_rate: 100, min_download: 0, enabled: 1 });
+
+    const base = {
+      userId: user.userId,
+      torrentId: torrent.id,
+      sectionId: 1,
+      torrentSize: torrent.size,
+      seededSecondsDelta: 0,
+      isSeeding: false,
+    };
+
+    // 下到一半：不产生
+    await evaluateHnr(ctx.db, { ...base, downloaded: Math.floor(torrent.size / 2) });
+    expect(
+      await ctx.db.selectFrom("hnr_obligations").select("id").where("torrent_id", "=", torrent.id).execute(),
+    ).toHaveLength(0);
+
+    // 下完：产生
+    await evaluateHnr(ctx.db, { ...base, downloaded: torrent.size });
+    expect(
+      await ctx.db.selectFrom("hnr_obligations").select("id").where("torrent_id", "=", torrent.id).execute(),
+    ).toHaveLength(1);
+  });
+
+  it("绝对下限生效：小种子下完也不产生义务", async () => {
+    const torrent = await freshTorrent(2);
+    await policyFor(2, { include_rate: 100, min_download: torrent.size + 1, enabled: 1 });
+
+    await evaluateHnr(ctx.db, {
+      userId: user.userId,
+      torrentId: torrent.id,
+      sectionId: 2,
+      torrentSize: torrent.size,
+      downloaded: torrent.size,
+      seededSecondsDelta: 0,
+      isSeeding: false,
+    });
+
+    expect(
+      await ctx.db.selectFrom("hnr_obligations").select("id").where("torrent_id", "=", torrent.id).execute(),
+    ).toHaveLength(0);
   });
 });

@@ -179,6 +179,7 @@ export async function recordAnnounce(
       userId: Number(input.user.id),
       torrentId: Number(input.torrent.id),
       sectionId: Number(input.torrent.section_id),
+      torrentSize: Number(input.torrent.size),
       downloaded: nextDownloaded,
       seededSecondsDelta: seedtimeDelta,
       isSeeding: input.left === 0,

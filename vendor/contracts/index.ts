@@ -987,11 +987,13 @@ export type TorrentDetail = z.infer<typeof torrentDetail>;
 /**
  * H&R 策略。
  *
- * 只暴露**实际生效**的字段：`evaluateHnr` 用到的是
- * `min_download`（下载量阈值）、`seed_seconds`（应做种时长）、`deadline_days`（考察期）。
+ * 触发门槛由两个条件**共同**决定（都要满足，等价于取较大值）：
+ * - `include_rate`：完成率百分比，按种子自身大小算（100 = 下完整颗种子才产生义务）；
+ * - `min_download`：绝对字节下限，小于这个量的种子不追究。
  *
- * 表里还有 `include_rate` / `exempt_json` 两列，但当前代码没有消费它们，
- * 因此不在契约里暴露 —— 不把没接线的旋钮摆给运营。
+ * 两个都给成 0 时，任何一点下载都会产生义务。
+ *
+ * 表里还有 `exempt_json` 一列，当前没有消费，因此不在契约里暴露。
  */
 export const hnrPolicy = z.object({
   id: z.number().int(),
@@ -1000,6 +1002,8 @@ export const hnrPolicy = z.object({
   section_slug: z.string().nullable(),
   section_name: z.string().nullable(),
   enabled: z.boolean(),
+  /** 完成率百分比（0–100），按种子自身大小算触发阈值。 */
+  include_rate: z.number().int(),
   /** 触发 H&R 的最小下载字节数。 */
   min_download: z.number().int(),
   /** 需要做种的秒数。 */
@@ -1016,6 +1020,7 @@ export type HnrPoliciesResponse = z.infer<typeof hnrPoliciesResponse>;
 export const updateHnrPolicyBody = z.object({
   section_slug: z.string().min(1).max(32).nullable().default(null),
   enabled: z.boolean(),
+  include_rate: z.number().int().min(0).max(100),
   min_download: z.number().int().min(0),
   seed_seconds: z.number().int().min(0),
   deadline_days: z.number().int().min(1).max(3650),

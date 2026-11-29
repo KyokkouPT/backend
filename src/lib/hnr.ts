@@ -25,8 +25,29 @@ export async function loadHnrPolicy(db: DbLike, sectionId: number | null) {
 }
 
 /**
+ * 计算「下载多少才算欠做种义务」。
+ *
+ * 两道门槛**都要满足**，因此取两者的较大值：
+ * - `include_rate`（百分比，按种子自身大小）：下够 100% 表示必须下完整颗种子；
+ * - `min_download`（绝对字节）：小于这个量的种子不追究。
+ *
+ * 把 `include_rate` 设为 0 等于关掉比例门槛，只看绝对字节；
+ * 把 `min_download` 设为 0 等于关掉绝对门槛，只看比例。
+ * `include_rate` 超过 100 会被收敛到 100（下得比整颗还多没有意义）。
+ */
+export function hnrDownloadThreshold(policy: {
+  include_rate: number;
+  min_download: number;
+}, torrentSize: number): number {
+  const rate = Math.min(100, Math.max(0, Number(policy.include_rate)));
+  const floor = Math.max(0, Number(policy.min_download));
+  const byRate = Math.ceil((Math.max(0, torrentSize) * rate) / 100);
+  return Math.max(byRate, floor);
+}
+
+/**
  * announce 时评估 H&R：
- * - 下载量达到 min_download 且尚无义务 → 创建 inspecting；
+ * - 下载量达到门槛（完成率 与 最小下载量 同时满足）且尚无义务 → 创建 inspecting；
  * - 已有 inspecting → 累加做种时长，达到要求 / 超期时结算。
  */
 export async function evaluateHnr(
@@ -35,6 +56,8 @@ export async function evaluateHnr(
     userId: number;
     torrentId: number;
     sectionId: number | null;
+    /** 种子大小，用于按 include_rate 算比例门槛。 */
+    torrentSize: number;
     downloaded: number;
     seededSecondsDelta: number;
     isSeeding: boolean;
@@ -73,7 +96,8 @@ export async function evaluateHnr(
     return;
   }
 
-  if (input.downloaded >= Number(policy.min_download)) {
+  const threshold = hnrDownloadThreshold(policy, input.torrentSize);
+  if (input.downloaded >= threshold) {
     await db
       .insertInto("hnr_obligations")
       .values({
@@ -129,6 +153,7 @@ export async function listHnrPolicies(
     section_slug: string | null;
     section_name: string | null;
     enabled: number;
+    include_rate: number;
     min_download: number;
     seed_seconds: number;
     deadline_days: number;
@@ -143,6 +168,7 @@ export async function listHnrPolicies(
       "s.slug as section_slug",
       "s.name as section_name",
       "p.enabled as enabled",
+      "p.include_rate as include_rate",
       "p.min_download as min_download",
       "p.seed_seconds as seed_seconds",
       "p.deadline_days as deadline_days",
@@ -156,6 +182,7 @@ export async function listHnrPolicies(
     section_slug: row.section_slug ?? null,
     section_name: row.section_name ?? null,
     enabled: Number(row.enabled),
+    include_rate: Number(row.include_rate),
     min_download: Number(row.min_download),
     seed_seconds: Number(row.seed_seconds),
     deadline_days: Number(row.deadline_days),
@@ -173,6 +200,7 @@ export async function saveHnrPolicy(
   input: {
     sectionSlug: string | null;
     enabled: boolean;
+    includeRate: number;
     minDownload: number;
     seedSeconds: number;
     deadlineDays: number;
@@ -191,6 +219,7 @@ export async function saveHnrPolicy(
 
   const values = {
     enabled: input.enabled ? 1 : 0,
+    include_rate: Math.min(100, Math.max(0, Math.round(input.includeRate))),
     min_download: input.minDownload,
     seed_seconds: input.seedSeconds,
     deadline_days: input.deadlineDays,
@@ -213,7 +242,7 @@ export async function saveHnrPolicy(
       .values({
         section_id: sectionId,
         enabled: values.enabled,
-        include_rate: 100,
+        include_rate: values.include_rate,
         min_download: values.min_download,
         seed_seconds: values.seed_seconds,
         deadline_days: values.deadline_days,
