@@ -414,3 +414,19 @@
 - 截图：`_screenshots/e2-medals-admin.png`、`e2-medal-created.png`、`e2-medal-granted.png`、`e2-medals-user.png`、`e2-medal-worn.png`、`e2-medals-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - 环境记录：本轮 Docker 拉取 npm 包时多次 `ECONNRESET`，改用不重装依赖的临时 compose（复用 `kyokkoupt-test_backend_node_modules` 卷 + 重新链接 `vendor/contracts`）跑完四库矩阵；已确认 MySQL/MariaDB/PostgreSQL 三个真实执行。临时 compose 文件已删除，未提交。
 - E 阶段剩余：收藏/好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
+
+## E3 收藏（2026-11-28）
+
+- 提交：backend `03e6321` + `a428c13` / frontend `585d279`。
+- 迁移047新增 `favorites`，`(user_id, torrent_id)` 唯一索引 —— 并发点两次由数据库直接拒绝，不需要应用层加锁。三个索引分别服务「我的收藏分页」「按种子聚合热度」「唯一约束」。
+- 只允许收藏 `approved` 且未删除的种子；取消收藏与重复收藏都**幂等**，避免前端重试时出现无意义的 404。
+- **种子下架后收藏记录保留**，列表返回 `unavailable: true` 并显示「已下架」占位行 —— 直接删记录会让用户以为收藏无故消失。
+- `torrentSummary` 新增 `favorite_count`；列表/详情用**批量查询**填充（`favoriteCountsFor`），不做逐行子查询（20 条列表会变成 20 次额外查询）。
+- 接口：`GET/PUT /torrents/:id/favorite`（未登录可读状态与总数，写需登录 + CSRF）、`GET /me/favorites`（游标分页 + total）。
+- 测试：`test/favorites.test.ts` 10 项，覆盖重复收藏/取消幂等、未登录只读总数、拒绝非 approved/已删除、多用户计数累加、接口 CSRF 与 401、列表分页与「最近优先」、下架条目仍返回且标 unavailable、列表与详情带出 favorite_count。
+- **修掉一个真实缺陷**：`favorite_count` 只写进了 row 对象却没作为第 5 个参数传给 `toTorrentSummary`，导致 zod 校验时该字段缺失被剥离。本地测试因 `node_modules` 里的旧契约副本「碰巧」通过，是 Docker 四库矩阵暴露的。已改为显式传参。
+- Docker 后端 typecheck、50 文件 395 测试（含四库矩阵）、build 通过；前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-e3.db`，原生 31191/31192，原站未触碰）：ego-browser 验证未登录详情页显示「收藏」并指向登录、登录后点收藏变「已收藏 1」且刷新保持、我的收藏页 1 条、把种子置为已删除后收藏页显示「已下架」且总数不变、取消收藏后回到空状态、390px 无横向溢出。
+- 截图：`_screenshots/e3-favorite-anon.png`、`e3-favorite-added.png`、`e3-favorites-list.png`、`e3-favorite-unavailable.png`、`e3-favorites-empty.png`、`e3-favorite-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- **环境问题（影响验收可信度，已记录）**：本机 `node_modules/.pnpm` 里存的是 `vendor/contracts` 的**副本**而非符号链接，因此本地 typecheck 与测试可能用到旧契约。本轮起在 Docker 矩阵里显式把 `vendor/contracts`、`vendor/config` 复制进 pnpm 副本并清 `.vite` 缓存后再跑，避免误判。建议后续统一用 Docker 作为唯一判据。
+- E 阶段剩余：好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
