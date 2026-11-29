@@ -430,3 +430,50 @@
 - 截图：`_screenshots/e3-favorite-anon.png`、`e3-favorite-added.png`、`e3-favorites-list.png`、`e3-favorite-unavailable.png`、`e3-favorites-empty.png`、`e3-favorite-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
 - **环境问题（影响验收可信度，已记录）**：本机 `node_modules/.pnpm` 里存的是 `vendor/contracts` 的**副本**而非符号链接，因此本地 typecheck 与测试可能用到旧契约。本轮起在 Docker 矩阵里显式把 `vendor/contracts`、`vendor/config` 复制进 pnpm 副本并清 `.vite` 缓存后再跑，避免误判。建议后续统一用 Docker 作为唯一判据。
 - E 阶段剩余：好友/屏蔽、付费种子/认领、公式预设/邀请奖励/商店补缺、H&R 运营能力。
+
+## E5-a 捐赠记录与支付网关接口（2026-11-29）
+
+- 提交：backend `b1591ac` / frontend `e2af4e3`。
+- **明确边界：本项目不接法币资金流。** 只提供捐赠记录、人工记账与一份**空的网关适配器接口**，
+  日后接入 Stripe/支付宝时实现 `PaymentGateway` 并改 `resolvePaymentGateway` 即可，其余流程不动。
+- 迁移048新增 `donations` 与 `payment_settings`（默认关闭）。
+- **金额用「最小单位整数 + 小数位数」**（`amount_minor` + `amount_scale`），不用浮点：
+  CNY=2、JPY=0、KWD=3，只存"分"会让后两者算错。展示由 `formatAmount` 整数拼接，不经除法。
+- 记录字段齐全：`provider`、`provider_ref`（外部单号）、`method`（支付方式文本）、`currency`、
+  `amount_minor/scale`、`note`、`paid_at`、`reviewed_by`、`donor_granted_at/expires_at`。
+- 幂等：
+  - `(provider, provider_ref)` 唯一索引，回调重试不会重复入账；
+  - 已 `paid` 的记录再次标记返回 `duplicate: true`，**不重复授予权益**。
+- 权益授予走 `user_permission_overrides`（`user.donor`，grant + 可选 `expires_at`），
+  与站内其他权限同一套机制，不引入第二套"捐赠者"标记。永久（null）不会被限期覆盖；
+  重复授予取较晚到期时间。另提供回收接口（退款场景）。
+- 默认 `auto_grant_donor = false`：退款/拒付时回收困难，所以默认人工确认后再授予。
+  可在策略里改成自动，并配置授予天数。
+- 状态流转受控：已取消不能标记已付；已付不能取消（需走退款流程），避免账目自相矛盾。
+- 网关状态与"捐赠功能是否开启"是两件事：`gateway.configured` 独立返回，
+  未接入时前端明确显示"人工记账"，`checkout_url` 为 null，`/payments/webhook` 返回 **501**，
+  不假装成功。webhook 用独立作用域安装保留原始请求体的 JSON 解析器（签名通常基于原始字节）。
+- 测试：`test/donations.test.ts` 24 项，覆盖金额格式化（含 0.1+0.2 这类浮点对照）、
+  空网关拒绝伪造签名、策略默认值/冲突/越界收敛/上下限倒置纠正、金额上下限与币种校验、
+  创建意向、幂等入账、外部单号冲突、取消与已付互斥、权益永久/限期/续期/回收、
+  接口权限与 CSRF、站务列表字段（snake_case）、webhook 501、策略乐观锁。
+- Docker 后端 typecheck、51 文件 419 测试（含 MySQL/MariaDB/PostgreSQL 真实执行）、build 通过；
+  前端 typecheck、build 通过。契约 SHA256 一致。
+- 隔离 QA（新库 `qa-e5a.db`，原生 31201/31202，原站未触碰）：ego-browser 验证
+  默认关闭、网关显示"未接入/人工记账/501"、启用后用户提交 200.00 意向、
+  站务列表显示待确认与备注、确认收款（填单号 ALI-QA-001 + 方式支付宝 + 勾选授予权益）
+  后变为已付款且权益显示"永久"、出现"回收权益"按钮、390px 无横向溢出；
+  直接 curl webhook 返回 501。数据库核对：`donor_expires_at` 为 null（永久）、
+  `user_permission_overrides` 有 `user.donor` grant 记录。
+- **修掉两个真实缺陷**：
+  1. `listStaffDonations` 返回 camelCase（`userId`/`reviewedByName`）而契约是 snake_case，
+     导致 zod 校验失败 500。原测试只在空列表下断言，掩盖了它 —— 已补"带数据"的列表用例。
+  2. 测试隔离：`beforeEach` 只关 `enabled` 不重置整份策略，前一用例改过的 `amount_scale`
+     污染后续金额断言（期望 `100.00` 得到 `1.0000`）。已改为整体重置为默认值。
+- 更正 E3 记录中的一处误判：`node_modules/.pnpm` 里的契约是**硬链接**（同 inode），
+  并非"副本"，本地从未读到旧契约。E3 那次 Docker 失败的真实原因是
+  `backend_node_modules` 卷里的 **Vite 转换缓存**（`.vite`）；矩阵运行前清掉即可。
+- 截图：`_screenshots/e5a-donations-default.png`、`e5a-donation-pending.png`、
+  `e5a-donation-paid.png`、`e5a-donations-mobile.png`。**当前模型不支持读图，截图未做视觉复核**。
+- 未做（留给后续）：`/me/donations` 用户侧页面（当前只有 API）、真实网关适配器、
+  退款自动回收权益、捐赠与魔力/邀请额度的兑换比例。
