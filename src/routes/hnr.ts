@@ -75,6 +75,8 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
           min_download: item.min_download,
           seed_seconds: item.seed_seconds,
           deadline_days: item.deadline_days,
+          exempt_users: item.exempt_users,
+          exempt_classes: item.exempt_classes,
         })),
       });
     });
@@ -91,6 +93,8 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
         minDownload: body.min_download,
         seedSeconds: body.seed_seconds,
         deadlineDays: body.deadline_days,
+        exemptUserIds: body.exempt_user_ids,
+        exemptClassSlugs: body.exempt_class_slugs,
       });
 
       await db
@@ -106,6 +110,8 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
             min_download: body.min_download,
             seed_seconds: body.seed_seconds,
             deadline_days: body.deadline_days,
+            exempt_users: body.exempt_user_ids,
+            exempt_classes: body.exempt_class_slugs,
           }),
           ip: request.ip,
           created_at: Date.now(),

@@ -3,6 +3,8 @@ import { API_PREFIX } from "@kyokkou/contracts";
 import {
   evaluateHnr,
   hnrDownloadThreshold,
+  parseHnrExemptions,
+  serializeHnrExemptions,
   listHnrObligations,
   listHnrPolicies,
   listMyHnr,
@@ -117,6 +119,8 @@ describe("策略", () => {
       includeRate: 100,
       minDownload: 1024,
       seedSeconds: 7200,
+      exemptUserIds: [],
+      exemptClassSlugs: [],
       deadlineDays: 7,
     });
 
@@ -134,6 +138,8 @@ describe("策略", () => {
       includeRate: 100,
       minDownload: 2048,
       seedSeconds: 3600,
+      exemptUserIds: [],
+      exemptClassSlugs: [],
       deadlineDays: 3,
     });
 
@@ -154,6 +160,8 @@ describe("策略", () => {
         includeRate: 100,
         minDownload: 0,
         seedSeconds: 0,
+        exemptUserIds: [],
+        exemptClassSlugs: [],
         deadlineDays: 1,
       }),
     ).rejects.toMatchObject({ code: "section_not_found" });
@@ -475,6 +483,46 @@ describe("接口", () => {
   });
 });
 
+async function pickTorrent(sectionId: number): Promise<{ id: number; size: number }> {
+  const row = await ctx.db
+    .selectFrom("torrents")
+    .select(["id", "size"])
+    .where("section_id", "=", sectionId)
+    .where("status", "=", "approved")
+    .where("deleted_at", "is", null)
+    .orderBy("id", "asc")
+    .executeTakeFirstOrThrow();
+  return { id: Number(row.id), size: Number(row.size) };
+}
+
+async function setPolicy(sectionId: number | null, patch: Record<string, number>): Promise<void> {
+  await ctx.db
+    .updateTable("hnr_policies")
+    .set(patch)
+    .where("section_id", sectionId === null ? "is" : "=", sectionId)
+    .execute();
+}
+
+function announceInput(userId: number, torrent: { id: number; size: number }, sectionId: number) {
+  return {
+    userId,
+    torrentId: torrent.id,
+    sectionId,
+    torrentSize: torrent.size,
+    downloaded: torrent.size,
+    seededSecondsDelta: 0,
+    isSeeding: false,
+  };
+}
+
+async function obligationsFor(torrentId: number) {
+  return ctx.db
+    .selectFrom("hnr_obligations")
+    .select("id")
+    .where("torrent_id", "=", torrentId)
+    .execute();
+}
+
 describe("触发门槛（完成率 + 最小下载量）", () => {
   it("两个条件取较大值：比例门槛高时按比例", () => {
     // 200GB 种子，100% → 要 200GB；min_download 10GB 更小，取 200GB
@@ -568,5 +616,199 @@ describe("触发门槛（完成率 + 最小下载量）", () => {
     expect(
       await ctx.db.selectFrom("hnr_obligations").select("id").where("torrent_id", "=", torrent.id).execute(),
     ).toHaveLength(0);
+  });
+});
+
+describe("豁免名单（按用户 + 按等级）", () => {
+  it("解析：只认 {users, classes}，损坏输入一律空名单", () => {
+    expect(parseHnrExemptions(null)).toEqual({ users: [], classes: [] });
+    expect(parseHnrExemptions("")).toEqual({ users: [], classes: [] });
+    expect(parseHnrExemptions("not json")).toEqual({ users: [], classes: [] });
+    expect(parseHnrExemptions("[1,2,3]")).toEqual({ users: [], classes: [] });
+    expect(parseHnrExemptions('{"users":"x"}')).toEqual({ users: [], classes: [] });
+    expect(parseHnrExemptions('{"users":[3,1,1,-2,"4"],"classes":["vip","",7]}')).toEqual({
+      users: [1, 3, 4],
+      classes: ["vip"],
+    });
+  });
+
+  it("序列化：空名单存 null，去重并排序", () => {
+    expect(serializeHnrExemptions({ users: [], classes: [] })).toBeNull();
+    expect(serializeHnrExemptions({ users: [3, 1, 3], classes: ["vip", "vip"] })).toBe(
+      '{"users":[1,3],"classes":["vip"]}',
+    );
+    expect(parseHnrExemptions('{"users":[2],"classes":["elite"]}')).toEqual({
+      users: [2],
+      classes: ["elite"],
+    });
+  });
+
+  it("按用户 id 豁免：不下发义务", async () => {
+    const torrent = await pickTorrent(1);
+    // 分区策略存在时优先于全局，这里验证的是全局策略的豁免名单。
+    await setPolicy(1, { enabled: 0 });
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [user.userId],
+      exemptClassSlugs: [],
+    });
+
+    await evaluateHnr(ctx.db, announceInput(user.userId, torrent, 1));
+    expect(await obligationsFor(torrent.id)).toHaveLength(0);
+
+    // 把名单清空后，同一个用户就应该正常产生义务
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [],
+      exemptClassSlugs: [],
+    });
+    await evaluateHnr(ctx.db, announceInput(user.userId, torrent, 1));
+    expect(await obligationsFor(torrent.id)).toHaveLength(1);
+  });
+
+  it("按等级 slug 豁免：命中该等级的用户不下发义务", async () => {
+    const torrent = await pickTorrent(1);
+    // 分区策略存在时优先于全局，这里验证的是全局策略的豁免名单。
+    await setPolicy(1, { enabled: 0 });
+
+    // axue 的等级 slug
+    const classRow = await ctx.db
+      .selectFrom("users as u")
+      .innerJoin("classes as c", "c.id", "u.class_id")
+      .select("c.slug as slug")
+      .where("u.id", "=", user.userId)
+      .executeTakeFirstOrThrow();
+
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [],
+      exemptClassSlugs: [classRow.slug],
+    });
+
+    await evaluateHnr(ctx.db, announceInput(user.userId, torrent, 1));
+    expect(await obligationsFor(torrent.id)).toHaveLength(0);
+  });
+
+  it("等级自带的 exempt_hr 也生效（等级编辑页勾的那个开关）", async () => {
+    const torrent = await pickTorrent(1);
+    await setPolicy(1, { enabled: 0 });
+
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [],
+      exemptClassSlugs: [],
+    });
+
+    const userClass = await ctx.db
+      .selectFrom("users")
+      .select("class_id")
+      .where("id", "=", user.userId)
+      .executeTakeFirstOrThrow();
+
+    await ctx.db
+      .updateTable("classes")
+      .set({ exempt_hr: 1 })
+      .where("id", "=", userClass.class_id)
+      .execute();
+
+    try {
+      await evaluateHnr(ctx.db, announceInput(user.userId, torrent, 1));
+      expect(await obligationsFor(torrent.id)).toHaveLength(0);
+    } finally {
+      await ctx.db
+        .updateTable("classes")
+        .set({ exempt_hr: 0 })
+        .where("id", "=", userClass.class_id)
+        .execute();
+    }
+  });
+
+  it("不存在的用户 / 等级被拒绝，不静默丢弃", async () => {
+    await expect(
+      saveHnrPolicy(ctx.db, {
+        sectionSlug: null,
+        enabled: true,
+        includeRate: 100,
+        minDownload: 0,
+        seedSeconds: 3600,
+        deadlineDays: 1,
+        exemptUserIds: [999999],
+        exemptClassSlugs: [],
+      }),
+    ).rejects.toMatchObject({ code: "exempt_user_not_found" });
+
+    await expect(
+      saveHnrPolicy(ctx.db, {
+        sectionSlug: null,
+        enabled: true,
+        includeRate: 100,
+        minDownload: 0,
+        seedSeconds: 3600,
+        deadlineDays: 1,
+        exemptUserIds: [],
+        exemptClassSlugs: ["no-such-class"],
+      }),
+    ).rejects.toMatchObject({ code: "exempt_class_not_found" });
+  });
+
+  it("豁免只挡新建，已有义务照常结算", async () => {
+    const torrent = await pickTorrent(1);
+    // 分区策略存在时优先于全局，这里验证的是全局策略的豁免名单。
+    await setPolicy(1, { enabled: 0 });
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [],
+      exemptClassSlugs: [],
+    });
+
+    await evaluateHnr(ctx.db, announceInput(user.userId, torrent, 1));
+    expect(await obligationsFor(torrent.id)).toHaveLength(1);
+
+    // 事后把他加进豁免名单，已有义务不能被自动抹掉
+    await saveHnrPolicy(ctx.db, {
+      sectionSlug: null,
+      enabled: true,
+      includeRate: 0,
+      minDownload: 0,
+      seedSeconds: 3600,
+      deadlineDays: 1,
+      exemptUserIds: [user.userId],
+      exemptClassSlugs: [],
+    });
+    expect(await obligationsFor(torrent.id)).toHaveLength(1);
+
+    // 做种达标仍会正常判定为 reached
+    await evaluateHnr(ctx.db, { ...announceInput(user.userId, torrent, 1), seededSecondsDelta: 3600, isSeeding: true });
+    const row = await ctx.db
+      .selectFrom("hnr_obligations")
+      .select("status")
+      .where("torrent_id", "=", torrent.id)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("reached");
   });
 });

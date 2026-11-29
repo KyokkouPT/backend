@@ -45,6 +45,91 @@ export function hnrDownloadThreshold(policy: {
   return Math.max(byRate, floor);
 }
 
+/** H&R 豁免名单：按用户 id 与按等级 slug，两者**并列**生效（命中任一即豁免）。 */
+export type HnrExemptions = { users: number[]; classes: string[] };
+
+/**
+ * 解析 `exempt_json`。
+ *
+ * 只认 `{ "users": number[], "classes": string[] }` 一种形状；
+ * 损坏/旧格式/其它形状一律视为空名单 —— 配置读不懂时宁可**不豁免**，
+ * 也不要凭空豁免半个站。
+ */
+export function parseHnrExemptions(raw: string | null | undefined): HnrExemptions {
+  const empty: HnrExemptions = { users: [], classes: [] };
+  if (!raw) return empty;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return empty;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
+
+  const record = parsed as { users?: unknown; classes?: unknown };
+  const users = Array.isArray(record.users)
+    ? [
+        ...new Set(
+          record.users
+            .map((value) => Number(value))
+            .filter((value) => Number.isInteger(value) && value > 0),
+        ),
+      ]
+    : [];
+  const classes = Array.isArray(record.classes)
+    ? [
+        ...new Set(
+          record.classes.filter(
+            (value): value is string => typeof value === "string" && value.trim().length > 0,
+          ),
+        ),
+      ]
+    : [];
+
+  return { users: users.sort((a, b) => a - b), classes };
+}
+
+/** 序列化；两个列表都空时存 null，避免留下 `{"users":[],"classes":[]}` 噪声。 */
+export function serializeHnrExemptions(exemptions: HnrExemptions): string | null {
+  const users = [...new Set(exemptions.users)].sort((a, b) => a - b);
+  const classes = [...new Set(exemptions.classes)];
+  if (users.length === 0 && classes.length === 0) return null;
+  return JSON.stringify({ users, classes });
+}
+
+/**
+ * 该用户是否豁免 H&R。
+ *
+ * 三个来源，命中任一即豁免：
+ * 1. `classes.exempt_hr`：等级级的全局开关（等级编辑页里勾选）；
+ * 2. 策略的 `exempt_classes`：本策略豁免的等级；
+ * 3. 策略的 `exempt_users`：本策略豁免的个别用户。
+ *
+ * 只在「下载量已达门槛、且还没有义务」时调用，不是每次 announce 都查库。
+ */
+export async function isHnrExempt(
+  db: DbLike,
+  exemptions: HnrExemptions,
+  userId: number,
+): Promise<boolean> {
+  if (exemptions.users.includes(userId)) return true;
+
+  const user = await db
+    .selectFrom("users")
+    .leftJoin("classes", "classes.id", "users.class_id")
+    .select(["users.class_id as class_id", "classes.slug as class_slug", "classes.exempt_hr as exempt_hr"])
+    .where("users.id", "=", userId)
+    .executeTakeFirst();
+
+  if (!user) return false;
+  if (Number(user.exempt_hr ?? 0) === 1) return true;
+
+  // class_id 为 null 的用户属于默认等级（与登录时 loadClassBySlug(db,"user") 一致）。
+  const slug = user.class_slug ?? (user.class_id === null ? "user" : null);
+  return slug !== null && exemptions.classes.includes(slug);
+}
+
 /**
  * announce 时评估 H&R：
  * - 下载量达到门槛（完成率 与 最小下载量 同时满足）且尚无义务 → 创建 inspecting；
@@ -67,6 +152,10 @@ export async function evaluateHnr(
   if (!policy) return;
 
   const now = Date.now();
+
+  // 豁免只影响「要不要新建义务」；已有义务照常结算，
+  // 不因为加了个豁免名单就让历史处罚消失（改配置不追溯）。
+  const exemptions = parseHnrExemptions(policy.exempt_json);
   const existing = await db
     .selectFrom("hnr_obligations")
     .selectAll()
@@ -97,22 +186,23 @@ export async function evaluateHnr(
   }
 
   const threshold = hnrDownloadThreshold(policy, input.torrentSize);
-  if (input.downloaded >= threshold) {
-    await db
-      .insertInto("hnr_obligations")
-      .values({
-        user_id: input.userId,
-        torrent_id: input.torrentId,
-        policy_id: Number(policy.id),
-        required_seconds: Number(policy.seed_seconds),
-        seeded_seconds: 0,
-        deadline_at: now + Number(policy.deadline_days) * 86_400_000,
-        status: "inspecting",
-        resolved_at: null,
-        created_at: now,
-      })
-      .execute();
-  }
+  if (input.downloaded < threshold) return;
+  if (await isHnrExempt(db, exemptions, input.userId)) return;
+
+  await db
+    .insertInto("hnr_obligations")
+    .values({
+      user_id: input.userId,
+      torrent_id: input.torrentId,
+      policy_id: Number(policy.id),
+      required_seconds: Number(policy.seed_seconds),
+      seeded_seconds: 0,
+      deadline_at: now + Number(policy.deadline_days) * 86_400_000,
+      status: "inspecting",
+      resolved_at: null,
+      created_at: now,
+    })
+    .execute();
 }
 
 /** 定时结算：达到做种要求 → reached；超期未达到 → unreached。 */
@@ -157,6 +247,10 @@ export async function listHnrPolicies(
     min_download: number;
     seed_seconds: number;
     deadline_days: number;
+    /** 豁免用户（已解析用户名；用户被删时 username 为 null） */
+    exempt_users: { id: number; username: string | null }[];
+    /** 豁免等级（已解析等级名；slug 不存在时 name 为 null） */
+    exempt_classes: { slug: string; name: string | null }[];
   }[]
 > {
   const rows = await db
@@ -172,21 +266,35 @@ export async function listHnrPolicies(
       "p.min_download as min_download",
       "p.seed_seconds as seed_seconds",
       "p.deadline_days as deadline_days",
+      "p.exempt_json as exempt_json",
     ])
     .orderBy("p.section_id", "asc")
     .execute();
 
-  return rows.map((row) => ({
-    id: Number(row.id),
-    section_id: row.section_id === null ? null : Number(row.section_id),
-    section_slug: row.section_slug ?? null,
-    section_name: row.section_name ?? null,
-    enabled: Number(row.enabled),
-    include_rate: Number(row.include_rate),
-    min_download: Number(row.min_download),
-    seed_seconds: Number(row.seed_seconds),
-    deadline_days: Number(row.deadline_days),
-  }));
+  // 一次性把用户名与等级名查出来，避免前端拿一堆裸 id。
+  const [users, classes] = await Promise.all([
+    db.selectFrom("users").select(["id", "username"]).execute(),
+    db.selectFrom("classes").select(["slug", "name"]).execute(),
+  ]);
+  const usernameOf = new Map(users.map((user) => [Number(user.id), user.username]));
+  const classNameOf = new Map(classes.map((row) => [row.slug, row.name]));
+
+  return rows.map((row) => {
+    const exemptions = parseHnrExemptions(row.exempt_json ?? null);
+    return {
+      id: Number(row.id),
+      section_id: row.section_id === null ? null : Number(row.section_id),
+      section_slug: row.section_slug ?? null,
+      section_name: row.section_name ?? null,
+      enabled: Number(row.enabled),
+      include_rate: Number(row.include_rate),
+      min_download: Number(row.min_download),
+      seed_seconds: Number(row.seed_seconds),
+      deadline_days: Number(row.deadline_days),
+      exempt_users: exemptions.users.map((id) => ({ id, username: usernameOf.get(id) ?? null })),
+      exempt_classes: exemptions.classes.map((slug) => ({ slug, name: classNameOf.get(slug) ?? null })),
+    };
+  });
 }
 
 /**
@@ -204,6 +312,8 @@ export async function saveHnrPolicy(
     minDownload: number;
     seedSeconds: number;
     deadlineDays: number;
+    exemptUserIds: number[];
+    exemptClassSlugs: string[];
   },
 ): Promise<{ sectionId: number | null }> {
   let sectionId: number | null = null;
@@ -217,12 +327,44 @@ export async function saveHnrPolicy(
     sectionId = Number(section.id);
   }
 
+  // 豁免名单显式校验：给不存在的 id / slug 就报错，
+  // 不静默丢弃 —— 否则运营以为加上了，实际没生效。
+  const userIds = [...new Set(input.exemptUserIds)];
+  const classSlugs = [...new Set(input.exemptClassSlugs)];
+
+  if (userIds.length > 0) {
+    const found = await db
+      .selectFrom("users")
+      .select("id")
+      .where("id", "in", userIds)
+      .execute();
+    const foundIds = new Set(found.map((row) => Number(row.id)));
+    const missing = userIds.filter((id) => !foundIds.has(id));
+    if (missing.length > 0) {
+      throw new HttpProblem(400, "exempt_user_not_found", `用户不存在：${missing.join(", ")}`);
+    }
+  }
+
+  if (classSlugs.length > 0) {
+    const found = await db
+      .selectFrom("classes")
+      .select("slug")
+      .where("slug", "in", classSlugs)
+      .execute();
+    const foundSlugs = new Set(found.map((row) => row.slug));
+    const missing = classSlugs.filter((slug) => !foundSlugs.has(slug));
+    if (missing.length > 0) {
+      throw new HttpProblem(400, "exempt_class_not_found", `等级不存在：${missing.join(", ")}`);
+    }
+  }
+
   const values = {
     enabled: input.enabled ? 1 : 0,
     include_rate: Math.min(100, Math.max(0, Math.round(input.includeRate))),
     min_download: input.minDownload,
     seed_seconds: input.seedSeconds,
     deadline_days: input.deadlineDays,
+    exempt_json: serializeHnrExemptions({ users: userIds, classes: classSlugs }),
   };
 
   const existing =
@@ -246,7 +388,7 @@ export async function saveHnrPolicy(
         min_download: values.min_download,
         seed_seconds: values.seed_seconds,
         deadline_days: values.deadline_days,
-        exempt_json: null,
+        exempt_json: values.exempt_json,
         created_at: Date.now(),
       })
       .execute();

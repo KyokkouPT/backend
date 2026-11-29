@@ -631,8 +631,11 @@
   任一填 0 就等于关掉那道门槛；`include_rate` 超过 100 收敛到 100。
   比例结果向上取整（`ceil`），避免 1/3 这类比例差一字节永远不触发。
   实现是纯函数 `hnrDownloadThreshold(policy, torrentSize)`，可单测、不依赖 DB。
-- **`exempt_json` 仍未接线**：它是「按用户/等级豁免名单」，与本次的两个数值门槛是不同维度，
-  需要先定「按 uid、按等级、还是都支持」，不在本轮猜。
+- **`exempt_json` 已接线，按用户 id 与按等级 slug 两种都支持**（用户确认"两者都支持"）。
+  存储形状固定为 `{"users":[1,2],"classes":["vip"]}`；损坏/旧格式/数组/字符串一律当空名单 ——
+  配置读不懂时宁可不豁免，也不凭空豁免半个站。两个列表都空时存 `null`。
+  另发现 `classes.exempt_hr`（等级编辑页里的「免 H&R」）**建表后就一直是死开关**，
+  一起接进同一个判定：等级级豁免 / 策略豁免等级 / 策略豁免用户，命中任一即不产生新义务。
 - 策略只在**创建义务时**读取，已有义务保留创建时的 `required_seconds` / `deadline_at`，
   改策略不追溯历史 —— 已生效的处罚不能因为改配置而改变。
 
@@ -657,7 +660,6 @@
    改为先 `await reload()` 再 `setNotice(...)`。
 
 ### 未做 / 待决策
-- `exempt_json`（按用户/等级豁免名单）**仍未接线**：需要先定按 uid、按等级还是都支持。
 - 未做：按用户批量豁免（当前按记录 id）、H&R 申诉与站内信通知（未达标时自动发信）、
   H&R 排行/统计图、自动扣魔力值（当前只有消除卡手动清除）。
 
@@ -683,3 +685,21 @@
   - `reached` / `pardoned` 行不渲染勾选框，避免制造「必然被跳过」的无效操作。
 - 验收：前端 `typecheck`、`build` 通过；ego-browser 走通策略保存、分区策略新增、
   单条/批量豁免、立即结算、`/me/hnr` 用户视角。
+
+### 补记 · 豁免名单接线（schema 未变，仍为 50）
+- `lib/hnr.ts`：
+  - `parseHnrExemptions` / `serializeHnrExemptions`：只认 `{users, classes}`，去重排序；坏数据 → 空名单；
+  - `isHnrExempt`：三个来源（`classes.exempt_hr` / 策略豁免等级 / 策略豁免用户）命中任一即豁免；
+  - `evaluateHnr` 在「已达门槛且还没有义务」时调用，不是每次 announce 都查库；
+  - **豁免只挡新建，已有义务照常结算**：事后把人加进名单不会自动抹掉历史处罚，
+    符合"改配置不追溯"；要清历史用批量豁免（带理由 + 审计）。
+- `saveHnrPolicy`：不存在的用户 id / 等级 slug 报 400（`exempt_user_not_found` / `exempt_class_not_found`），
+  不静默丢弃 —— 否则运营以为加上了实际没生效。
+- 契约：`hnrPolicy` 增加 `exempt_users[{id,username}]` / `exempt_classes[{slug,name}]`（读时解析成名字）；
+  `updateHnrPolicyBody` 增加 `exempt_user_ids` / `exempt_class_slugs`。
+- 测试新增 6 项：解析（含非法输入、去重、类型过滤）、序列化、按用户豁免、按等级豁免、
+  不存在的 id/slug 被拒、`classes.exempt_hr` 生效、豁免只挡新建不抹历史。
+- 四库矩阵 469 项通过；前端 typecheck + build 通过。
+- ego-browser 验证：填 `3, 2` + 勾 VIP → 保存成功，`exempt_json = {"users":[2,3],"classes":["vip"]}`，
+  审计记录同值，页面回显「当前：2 root、3 axue」；填 `999999` → 显示「用户不存在：999999」且不提交。
+  截图 `_screenshots/e7-hnr-exemptions.png`、`e7-hnr-exempt-error.png`。

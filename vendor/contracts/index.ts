@@ -993,7 +993,8 @@ export type TorrentDetail = z.infer<typeof torrentDetail>;
  *
  * 两个都给成 0 时，任何一点下载都会产生义务。
  *
- * 表里还有 `exempt_json` 一列，当前没有消费，因此不在契约里暴露。
+ * `exempt_users` / `exempt_classes` 是豁免名单：命中任一即不产生新义务，
+ * 已在处理中的义务不受影响（改配置不追溯历史）。
  */
 export const hnrPolicy = z.object({
   id: z.number().int(),
@@ -1010,6 +1011,10 @@ export const hnrPolicy = z.object({
   seed_seconds: z.number().int(),
   /** 考察期天数；超期未达标即 unreached。 */
   deadline_days: z.number().int(),
+  /** 豁免用户（已解析用户名；用户已删除时为 null）。 */
+  exempt_users: z.array(z.object({ id: z.number().int(), username: z.string().nullable() })),
+  /** 豁免等级（已解析等级名；等级已不存在时为 null）。 */
+  exempt_classes: z.array(z.object({ slug: z.string(), name: z.string().nullable() })),
 });
 export type HnrPolicy = z.infer<typeof hnrPolicy>;
 
@@ -1024,6 +1029,10 @@ export const updateHnrPolicyBody = z.object({
   min_download: z.number().int().min(0),
   seed_seconds: z.number().int().min(0),
   deadline_days: z.number().int().min(1).max(3650),
+  /** 豁免用户 id；不存在的 id 会被后端拒绝（不静默丢弃）。 */
+  exempt_user_ids: z.array(z.number().int().positive()).max(500).default([]),
+  /** 豁免等级 slug；不存在的 slug 会被后端拒绝。 */
+  exempt_class_slugs: z.array(z.string().min(1).max(32)).max(50).default([]),
 });
 export type UpdateHnrPolicyBody = z.infer<typeof updateHnrPolicyBody>;
 
