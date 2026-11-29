@@ -13,6 +13,7 @@ import { notFound } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { numberCount, ratioFor } from "../lib/serialize.js";
 import { listTorrents } from "../lib/torrent-query.js";
+import { blockedBetween } from "../lib/friends.js";
 import { normalizeUsername } from "../lib/username.js";
 
 const DNS_TTL_MS = 5 * 60 * 1000;
@@ -123,6 +124,19 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
       });
     }
 
+    /**
+     * 被任一方屏蔽时，双方在对方视角下"不存在"。
+     *
+     * 这是隐私语义：不是隐藏按钮，而是主页直接 404，
+     * 避免通过主页存在性反推"我被谁拉黑了"。
+     */
+    async function assertVisible(viewerId: number | null, targetId: number): Promise<void> {
+      if (viewerId === null || viewerId === targetId) return;
+      if (await blockedBetween(db, viewerId, targetId)) {
+        throw notFound("user_not_found", "用户不存在");
+      }
+    }
+
     app.get(`${API_PREFIX}/users/:name`, async (request) => {
       const name = normalizeUsername((request.params as { name: string }).name);
       const user = await db
@@ -131,12 +145,16 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
         .where("username", "=", name)
         .executeTakeFirst();
       if (!user) throw notFound("user_not_found", "用户不存在");
+
+      await assertVisible(request.auth ? Number(request.auth.user.id) : null, Number(user.id));
       return loadPublicProfile(Number(user.id));
     });
 
     app.get(`${API_PREFIX}/users/id/:id`, async (request) => {
       const id = Number((request.params as { id: string }).id);
       if (!Number.isInteger(id) || id <= 0) throw notFound("user_not_found", "用户不存在");
+
+      await assertVisible(request.auth ? Number(request.auth.user.id) : null, id);
       return loadPublicProfile(id);
     });
 
@@ -150,6 +168,9 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
         .where("id", "=", id)
         .executeTakeFirst();
       if (!user || user.status !== "active") throw notFound("user_not_found", "用户不存在");
+
+      // 客户端/IP 信息更敏感，同样受屏蔽约束。
+      await assertVisible(request.auth ? Number(request.auth.user.id) : null, id);
 
       const preferences = await db
         .selectFrom("user_preferences")

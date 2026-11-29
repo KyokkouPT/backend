@@ -982,6 +982,64 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ 好友 / 屏蔽 ============================ */
+
+/**
+ * 我与某个用户的关系状态。前端据此决定显示「加好友 / 待确认 / 已是好友 / 已屏蔽」。
+ *
+ * - `none`：无关系
+ * - `pending_out`：我发出的申请在等对方确认
+ * - `pending_in`：对方发来的申请等我确认
+ * - `friends`：已是好友
+ * - `blocked_by_me`：我屏蔽了对方
+ * - `blocked_me`：对方屏蔽了我（对我表现为"不存在"）
+ */
+export const friendshipStatus = z.enum([
+  "none",
+  "pending_out",
+  "pending_in",
+  "friends",
+  "blocked_by_me",
+  "blocked_me",
+]);
+export type FriendshipStatus = z.infer<typeof friendshipStatus>;
+
+/** 好友/申请列表里的一行。 */
+export const friendEntry = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  class_key: z.string(),
+  class: classBrief,
+  /** 申请发出/成为好友的时间。 */
+  created_at: z.number(),
+  /** 成为好友的时间；pending 时为 null。 */
+  accepted_at: z.number().nullable(),
+});
+export type FriendEntry = z.infer<typeof friendEntry>;
+
+export const blockedEntry = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  blocked_at: z.number(),
+});
+export type BlockedEntry = z.infer<typeof blockedEntry>;
+
+export const friendsResponse = z.object({
+  friends: z.array(friendEntry),
+  incoming: z.array(friendEntry),
+  outgoing: z.array(friendEntry),
+  blocked: z.array(blockedEntry),
+});
+export type FriendsResponse = z.infer<typeof friendsResponse>;
+
+/** 单人关系状态查询结果。 */
+export const friendshipState = z.object({
+  status: friendshipStatus,
+  /** 对方是否把自己的发布/做种设为公开。 */
+  other_published_visible: z.boolean().optional(),
+});
+export type FriendshipState = z.infer<typeof friendshipState>;
+
 /* ============================ 捐赠 / 支付网关 ============================ */
 
 /**

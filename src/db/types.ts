@@ -323,6 +323,23 @@ export interface PromoPolicyTable {
   policy_json: string;
 }
 
+export interface FriendshipsTable {
+  id: Generated<number>;
+  requester_id: number;
+  addressee_id: number;
+  /** pending | accepted */
+  status: string;
+  created_at: number;
+  responded_at: number | null;
+}
+
+export interface UserBlocksTable {
+  id: Generated<number>;
+  blocker_id: number;
+  blocked_id: number;
+  created_at: number;
+}
+
 export interface DonationsTable {
   id: Generated<number>;
   user_id: number;
@@ -788,6 +805,8 @@ export interface Database {
   favorites: FavoritesTable;
   donations: DonationsTable;
   payment_settings: PaymentSettingsTable;
+  friendships: FriendshipsTable;
+  user_blocks: UserBlocksTable;
   announcements: AnnouncementsTable;
   snatches: SnatchesTable;
   notifications: NotificationsTable;
