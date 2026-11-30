@@ -86,6 +86,7 @@ describe("migrations", () => {
         { version: 56, name: "subtitles" },
         { version: 57, name: "torrent_blob_longblob" },
         { version: 58, name: "custom_pages" },
+        { version: 59, name: "uploads" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

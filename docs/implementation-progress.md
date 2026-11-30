@@ -1074,3 +1074,61 @@ docs/29 §14.2 的 offers 机制是「先投票、够票才允许上传」，本
 ### 踩坑
 - 浏览器脚本里「长正文 + 立刻点创建」会拿到 400：输入框的 React 状态还没跟上就提交了。
   脚本里每次 setValue 后固定等 400–600ms，问题消失（是脚本时序问题，不是功能问题）。
+
+## F6 · 统一上传（图片），管理员可关（schema 59）
+
+### 需求
+自定义页面里的图片只能贴外链图床。要能站内上传，**统一调用一个上传接口**，
+且管理员可以关闭（关闭后不删老图，只挡新上传）。
+
+### 实现
+- 表 `uploads`：`user_id` / `kind`（现为 `image`）/ `mime` / `ext` / `filename` /
+  `size` / `sha256` / `blob` / `created_at`。
+  一张表管所有上传，将来加头像/附件不用再建表。
+  MySQL/MariaDB 用 `LONGBLOB`（普通 `BLOB` 只有 64KB）。
+- `lib/uploads.ts`：
+  - **按 magic bytes 判类型**（PNG/JPEG/GIF/WebP），不看扩展名也不看 `Content-Type`
+    —— 否则把 HTML 改名成 `.png` 就能传上来再诱导别人打开；
+  - **明确拒收 SVG**：SVG 是 XML，可带 `<script>`，直出就是 XSS；
+  - 文件名只取最后一段并清洗，且**不参与 URL**（URL 只带 id，避免编码/穿越问题）；
+  - 存 `sha256`，用于强 ETag。
+- 接口：
+  - `POST /uploads/image`（登录 + CSRF + 开关打开 + 账号 active）；
+  - `GET /uploads/:id`：**不要求登录、也不看开关**，`nosniff` + 固定 Content-Type +
+    `content-security-policy: default-src 'none'; sandbox` + `immutable` 缓存 + ETag(304)；
+  - `DELETE /uploads/:id`：本人或 `staff.pages` 可删。
+- 设置组 `uploads`：`images_enabled`（默认开）+ `max_image_bytes`（默认 2MB，上限 5MB 与全局
+  multipart 限制对齐）；`bootstrap.uploads` 暴露给前端决定是否显示入口。
+- 前端：
+  - 站点设置页新增「上传」面板（开关 + 单张上限）；
+  - 自定义页面编辑器加「上传图片」按钮：选文件 → 上传 → 把 `![](/api/v1/uploads/ID)`
+    插到**正文光标处**；
+  - 关掉开关时按钮消失并说明「已上传的图片仍可访问」；
+  - `Markdown` 组件补 `img` 渲染（`max-w-full` + 懒加载 + 圆角边框），
+    避免超宽图把正文撑出横向滚动。
+
+### 语义（按需求原话落地）
+| 状态 | 新上传 | 已上传的图 | 老页面里的引用 |
+| --- | --- | --- | --- |
+| 开启 | 允许 | 可访问 | 正常 |
+| 关闭 | 403 `uploads_disabled` | **仍可访问** | **仍然显示** |
+
+关闭只挡新上传，不做任何删除/失效 —— 否则关一下开关历史文章里的图全裂。
+
+### 验收
+- `test/uploads.test.ts` 12 项：magic bytes 识别 PNG/GIF、拒收 SVG/HTML/文本、
+  文件名清洗、上传返回站内 URL、改名的 HTML 被拒、直出响应头与 ETag 304、
+  404/缺 CSRF 403/未登录 401、超限 400、**关闭后新上传 403 且老图仍 200**、
+  bootstrap 暴露开关、站务设置读写 `uploads` 组（未提供字段保持原值）、删除权限。
+- 四库矩阵 62 文件 583 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：编辑器上传 1x1 PNG → 正文插入 `![shot.png](/api/v1/uploads/1)` →
+  图片直出 `image/png` / `nosniff` / `immutable` → 建「带图页面」→ `/p/with-image`
+  渲染出 `<img>` 且懒加载 → 站点设置关掉开关（保存成功）→ 编辑器上传按钮消失并提示 →
+  直接调接口 403 `uploads_disabled` → 老图仍 200、老页面图片 `naturalWidth=1` 正常渲染。
+  截图 `_screenshots/f6-upload-inserted.png`、`f6-page-with-image.png`、
+  `f6-uploads-setting.png`（未做视觉复核）。
+
+### 未做 / 已知边界
+- 没有 per-user 配额或频率限制：只靠「全局开关 + 单张上限 + 登录要求」。
+  如果对外开放注册，建议再加每用户每日张数上限（未做，避免这轮范围失控）。
+- 工具改动未接入：头像、评论配图等仍走各自逻辑，将来可复用同一张表与接口。

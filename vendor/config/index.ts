@@ -151,6 +151,18 @@ export const SETTING_KEYS = [
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
+/**
+ * 统一上传开关。
+ *
+ * 关闭后**只挡新上传**，已经上传的文件仍然可访问 ——
+ * 否则关一下开关就会让历史文章里的图片全部裂开。
+ */
+export const uploadsSettings = z.object({
+  images_enabled: z.boolean().default(true),
+  // 上限跟全局 multipart 限制（5MB）对齐，改大了也传不上来，不如早点拒绝。
+  max_image_bytes: z.number().int().min(16 * 1024).max(5 * 1024 * 1024).default(2 * 1024 * 1024),
+});
+
 export const settingsSchema = z.object({
   site: siteSettings,
   registration: registrationSettings,
@@ -164,6 +176,7 @@ export const settingsSchema = z.object({
   bonus: bonusSettings,
   seed_points: seedPointsSettings,
   shop: shopSettings,
+  uploads: uploadsSettings.default({ images_enabled: true, max_image_bytes: 2 * 1024 * 1024 }),
 });
 
 export type SiteSettings = z.infer<typeof siteSettings>;
@@ -218,6 +231,10 @@ export const DEFAULT_SETTINGS: Settings = {
     peer_ttl: 3600,
     max_peers: 200,
     allow_ipv6: true,
+  },
+  uploads: {
+    images_enabled: true,
+    max_image_bytes: 2 * 1024 * 1024,
   },
   economy: {
     bonus_enabled: true,

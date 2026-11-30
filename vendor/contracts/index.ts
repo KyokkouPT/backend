@@ -264,6 +264,11 @@ export const bootstrap = z.object({
   me: userSummary.nullable(),
   config_version: z.string(),
   download_rules: z.object({ version: z.number().int(), required: z.boolean() }).optional(),
+  /** 统一上传的当前配置：前端据此决定是否显示上传入口。 */
+  uploads: z.object({
+    images_enabled: z.boolean(),
+    max_image_bytes: z.number().int(),
+  }),
 });
 export type Bootstrap = z.infer<typeof bootstrap>;
 
@@ -986,6 +991,18 @@ export const torrentDetail = torrentSummary.extend({
   related: z.array(torrentSummary),
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
+
+/* ============================ 统一上传 ============================ */
+
+export const uploadImageResponse = z.object({
+  ok: z.literal(true),
+  id: z.number().int(),
+  /** 站内相对地址，直接塞进 Markdown/HTML 即可。 */
+  url: z.string(),
+  mime: z.string(),
+  size: z.number().int(),
+});
+export type UploadImageResponse = z.infer<typeof uploadImageResponse>;
 
 /* ============================ 自定义页面 ============================ */
 
@@ -2396,6 +2413,11 @@ export const staffSettings = z.object({
     max_peers: z.number().int().min(1),
     allow_ipv6: z.boolean(),
   }),
+  uploads: z.object({
+    /** 关闭后只挡新上传，已有图片仍可访问。 */
+    images_enabled: z.boolean(),
+    max_image_bytes: z.number().int(),
+  }),
 });
 export type StaffSettings = z.infer<typeof staffSettings>;
 
@@ -2528,6 +2550,7 @@ export const updateStaffSettingsBody = z.object({
   }).partial().optional(),
   password_reset: staffSettings.shape.password_reset.partial().optional(),
   tracker: staffSettings.shape.tracker.partial().optional(),
+  uploads: staffSettings.shape.uploads.partial().optional(),
 });
 export type UpdateStaffSettingsBody = z.infer<typeof updateStaffSettingsBody>;
 

@@ -636,6 +636,20 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface UploadsTable {
+  id: Generated<number>;
+  user_id: number;
+  /** 用途：image（后续可扩展 avatar / attachment）。 */
+  kind: string;
+  mime: string;
+  ext: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  blob: Buffer;
+  created_at: number;
+}
+
 export interface CustomPagesTable {
   id: Generated<number>;
   /** URL slug（`/p/<slug>`），全站唯一。 */
@@ -924,6 +938,7 @@ export interface Database {
   request_votes: RequestVotesTable;
   subtitles: SubtitlesTable;
   custom_pages: CustomPagesTable;
+  uploads: UploadsTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

@@ -594,6 +594,10 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         me: auth ? toUserSummary(auth.user, auth.class) : null,
         config_version: "1",
         download_rules: await downloadRulesFor(db, auth ? Number(auth.user.id) : null),
+        uploads: {
+          images_enabled: settings.uploads.images_enabled,
+          max_image_bytes: settings.uploads.max_image_bytes,
+        },
       });
     });
 
