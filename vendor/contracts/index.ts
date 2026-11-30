@@ -246,7 +246,10 @@ export const bootstrapCounts = z.object({
   pending_review: z.number().int(),
   open_reports: z.number().int(),
   anomalies: z.number().int(),
+  /** 未读站内通知。 */
   unread: z.number().int(),
+  /** 未读私信（会话级未读消息总数）。 */
+  pm_unread: z.number().int(),
 });
 export type BootstrapCounts = z.infer<typeof bootstrapCounts>;
 
@@ -981,6 +984,74 @@ export const torrentDetail = torrentSummary.extend({
   related: z.array(torrentSummary),
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
+
+/* ============================ 私信 ============================ */
+
+/** 会话列表项。 */
+export const pmThread = z.object({
+  id: z.number().int(),
+  peer_id: z.number().int(),
+  peer_name: z.string(),
+  peer_class: classBrief,
+  last_message_at: z.number(),
+  /** 最后一条消息的摘要（截断，用于列表预览）。 */
+  preview: z.string(),
+  /** 最后一条是不是我自己发的（列表里显示"我："）。 */
+  last_from_me: z.boolean(),
+  unread: z.number().int(),
+});
+export type PmThread = z.infer<typeof pmThread>;
+
+export const pmThreadsResponse = z.object({
+  items: z.array(pmThread),
+  unread_total: z.number().int(),
+});
+export type PmThreadsResponse = z.infer<typeof pmThreadsResponse>;
+
+export const pmMessage = z.object({
+  id: z.number().int(),
+  sender_id: z.number().int(),
+  sender_name: z.string(),
+  body: z.string(),
+  created_at: z.number(),
+  from_me: z.boolean(),
+});
+export type PmMessage = z.infer<typeof pmMessage>;
+
+export const pmConversationResponse = z.object({
+  thread: z.object({
+    id: z.number().int(),
+    peer_id: z.number().int(),
+    peer_name: z.string(),
+    peer_class: classBrief,
+    /** 对方是否接受私信：关掉后本会话只能读、不能再发。 */
+    peer_accepts: z.boolean(),
+    blocked: z.boolean(),
+  }),
+  items: z.array(pmMessage),
+  /** 更早的消息游标；null 表示到头了。 */
+  next_before: z.number().int().nullable(),
+});
+export type PmConversationResponse = z.infer<typeof pmConversationResponse>;
+
+/** 发私信：按用户 id 或用户名二选一定位收件人。 */
+export const sendPmBody = z.object({
+  to: z.string().min(1).max(64),
+  body: z.string().min(1).max(4000),
+});
+export type SendPmBody = z.infer<typeof sendPmBody>;
+
+export const replyPmBody = z.object({
+  body: z.string().min(1).max(4000),
+});
+export type ReplyPmBody = z.infer<typeof replyPmBody>;
+
+export const sendPmResponse = z.object({
+  ok: z.literal(true),
+  thread_id: z.number().int(),
+  message_id: z.number().int(),
+});
+export type SendPmResponse = z.infer<typeof sendPmResponse>;
 
 /* ============================ 评论 ============================ */
 
@@ -1949,6 +2020,8 @@ export const preferencesResponse = z.object({
   public_seeding: z.boolean(),
   public_published: z.boolean(),
   searchable: z.boolean(),
+  /** 是否接受私信；关掉后别人发不进来，但已有会话仍可读。 */
+  accept_pm: z.boolean(),
 });
 export type PreferencesResponse = z.infer<typeof preferencesResponse>;
 

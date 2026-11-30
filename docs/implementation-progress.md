@@ -874,3 +874,59 @@ docs/29 §16.5 把 `comment.php`（12.7KB）标为 ❌，§9 标代价 L。
   换 lightbringer 出现「站务删除」→ 填理由删除 → 占位文案 + 「已删除：广告刷屏」。
   截图 `_screenshots/f1-comments.png`、`f1-comments-reply.png`、
   `f1-comments-blocked.png`、`f1-comments-moderated.png`（未做视觉复核）。
+
+## F2 · 私信（schema 53）
+
+### 缺口
+全站没有一对一私信。`notifications` 只是单向通知流，
+docs/16 §"不做论坛；评论与用户私信已纳入功能补齐计划，不能以通知流替代"。
+
+### 模型
+- `pm_threads(id, user_lo, user_hi, last_message_at, last_message_id, created_at)`
+  —— 会话用**规范化的一对**（恒有 `lo < hi`），`unique(lo, hi)` 保证两人之间只有一条会话，
+  谁先发都落到同一条；并发建会话时靠唯一索引 + 回读兜住。
+- `pm_messages(id, thread_id, sender_id, body, created_at)`
+  —— 不存"已读"：已读是每个人自己的状态。
+- `pm_thread_views(thread_id, user_id, last_read_id, hidden_at)`
+  —— 已读游标用**消息 id**（不用时间戳：同一毫秒两条消息会算错），
+  `hidden_at` 做单向隐藏。
+- `user_preferences.accept_pm`（默认 1）：自己关掉收件。
+
+### 语义（刻意区分三种"不想收"）
+| 手段 | 效果 | 连带 |
+| --- | --- | --- |
+| `accept_pm = 0` | 谁都发不进来（含进行中的会话），历史仍可读 | 主页/评论照常可见 |
+| 屏蔽 | 双向都发不了 | 主页、评论、好友全部互相不可见 |
+| 隐藏会话 | 只是我从列表里移除 | 对方完全无感，再发消息会顶回来 |
+
+- 已有会话在屏蔽后**也不能回复**；屏蔽优先于一切。
+- 隐藏是单向的：对方发新消息时 `hidden_at` 被清空，会话重新出现。
+- 新会话被 `accept_pm` 拒绝时**不留空会话**（建了再删，避免列表里冒出空壳）。
+
+### 接口
+- `GET /me/pm`：会话列表（预览、未读、最后一条是否我发的）
+- `GET /me/pm/:id`：会话详情，**读取即已读**（推游标 + 取消隐藏），`before` 游标翻更早
+- `POST /me/pm`：按用户名或 id 发信（首次自动建会话）
+- `POST /me/pm/:id`：回复
+- `DELETE /me/pm/:id`：单向隐藏
+- `GET /me/preferences` / `PUT`：新增 `accept_pm`
+- `bootstrap.counts` 增加 `pm_unread`，顶栏显示未读徽标
+
+### 验收
+- `test/pm.test.ts` 17 项：首次发信建会话、收件人未读与预览、
+  互发只产生一条会话、读一次清零、给自己发 400、收件人不存在 404、空内容 400、
+  缺 CSRF 403、未登录 401、非参与者 404、分页游标、双方回复与 `from_me`、
+  回复他人会话 404、隐藏单向、隐藏后新消息顶回来、屏蔽双向、屏蔽后回复也拒、
+  关闭收件新会话 403 且不留空会话、关闭收件进行中会话也拒但历史可读、
+  preferences 读写、bootstrap `pm_unread`。
+- 四库矩阵 56 文件 523 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：axue 发信 → 落到 `/me/pm/1` → root 列表显示「1 未读」、顶栏「私信（1 条未读）」
+  → 打开会话未读清零（修了徽标滞后，见下）→ 回复 → root 删除会话（自己列表消失，axue 仍可见且有 1 条未读）
+  → axue 屏蔽 root 后打开会话：显示「你们之间存在屏蔽关系，无法继续发送」，输入框不渲染，历史仍可读。
+  截图 `_screenshots/f2-pm-thread.png`、`f2-pm-inbox.png`、`f2-pm-reply.png`、
+  `f2-pm-read.png`、`f2-pm-blocked.png`（未做视觉复核）。
+
+### 修掉的一个 UX 缺陷
+打开会话时后端已标记已读，但顶栏徽标来自 `bootstrap`（页面加载时算的旧值），
+于是会出现"消息看了、红点还在"。在会话组件里挂载后 `router.refresh()` 一次让布局重取计数；
+依赖数组为空，不会循环刷新。

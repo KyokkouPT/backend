@@ -23,6 +23,7 @@ import type { AppConfig } from "../config.js";
 import { APP_VERSION } from "../version.js";
 import type { Db } from "../db/db.js";
 import { unreadNotificationCount } from "../lib/notifications.js";
+import { unreadPmCount } from "../lib/pm.js";
 import { loadSettings } from "../lib/settings.js";
 import { numberCount, toTorrentSummary, toUserSummary, type TorrentJoinRow } from "../lib/serialize.js";
 
@@ -91,6 +92,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
         { key: "me-bonus", href: "/me/bonus", label: "魔力值", icon: "sparkles" },
         { key: "me-favorites", href: "/me/favorites", label: "收藏", icon: "star" },
         { key: "me-friends", href: "/me/friends", label: "好友", icon: "users" },
+        { key: "me-pm", href: "/me/pm", label: "私信", icon: "mail" },
         { key: "me-hnr", href: "/me/hnr", label: "H&R", icon: "alert-triangle" },
         { key: "me-invite", href: "/me/invite", label: "邀请", icon: "users" },
         { key: "assessments", href: "/assessments", label: "考核任务", icon: "clipboard-check" },
@@ -264,6 +266,7 @@ async function loadCounts(db: Db, userId: number | null): Promise<BootstrapCount
     open_reports: numberCount(openReports),
     anomalies: numberCount(anomalies),
     unread: userId === null ? 0 : await unreadNotificationCount(db, userId),
+    pm_unread: userId === null ? 0 : await unreadPmCount(db, userId),
   };
 }
 

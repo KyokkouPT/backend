@@ -624,6 +624,8 @@ export interface UserPreferencesTable {
   public_seeding: number;
   public_published: number;
   searchable: number;
+  /** 是否接受陌生人的私信（1 默认接受）。 */
+  accept_pm: Generated<number>;
   updated_at: number;
 }
 
@@ -659,6 +661,35 @@ export interface CommentsTable {
   deleted_at: number | null;
   deleted_by: number | null;
   delete_reason: string | null;
+  created_at: number;
+}
+
+export interface PmThreadsTable {
+  id: Generated<number>;
+  /** 规范化的一对：恒有 user_lo < user_hi，保证两人之间只有一条会话。 */
+  user_lo: number;
+  user_hi: number;
+  last_message_at: number;
+  last_message_id: number;
+  created_at: number;
+}
+
+export interface PmMessagesTable {
+  id: Generated<number>;
+  thread_id: number;
+  sender_id: number;
+  body: string;
+  created_at: number;
+}
+
+export interface PmThreadViewsTable {
+  id: Generated<number>;
+  thread_id: number;
+  user_id: number;
+  /** 已读游标：本会话中我读到的最大 message id。 */
+  last_read_id: number;
+  /** 我这边删除的时间；对方仍然可见。 */
+  hidden_at: number | null;
   created_at: number;
 }
 
@@ -842,6 +873,9 @@ export interface Database {
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;
+  pm_threads: PmThreadsTable;
+  pm_messages: PmMessagesTable;
+  pm_thread_views: PmThreadViewsTable;
   reports: ReportsTable;
   anomalies: AnomaliesTable;
   appeals: AppealsTable;

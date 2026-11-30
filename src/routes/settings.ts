@@ -37,6 +37,7 @@ function toPreferences(row: {
   public_seeding: number;
   public_published: number;
   searchable: number;
+  accept_pm: number;
 }) {
   return {
     email_review: Number(row.email_review) === 1,
@@ -47,6 +48,7 @@ function toPreferences(row: {
     public_seeding: Number(row.public_seeding) === 1,
     public_published: Number(row.public_published) === 1,
     searchable: Number(row.searchable) === 1,
+    accept_pm: Number(row.accept_pm) === 1,
   };
 }
 
@@ -59,6 +61,7 @@ const DEFAULT_PREFERENCES = {
   public_seeding: 1,
   public_published: 1,
   searchable: 1,
+  accept_pm: 1,
 };
 
 export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAsync {
