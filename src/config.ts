@@ -22,6 +22,14 @@ const envSchema = z.object({
   /** 公开前端地址，用于 announce/download/RSS 链接；不要用 BASE_URL。 */
   KYOKKOU_BASE_URL: z.string().url().default("http://localhost:31002"),
 
+  /**
+   * 全局限流：每个 IP 在窗口内的最大请求数。
+   * 压测或反向代理后面集中入口时需要调大；设为 0 表示关闭限流（不推荐在生产这么做）。
+   */
+  RATE_LIMIT_MAX: z.coerce.number().int().min(0).max(10_000_000).default(600),
+  /** 限流窗口，写法同 @fastify/rate-limit。 */
+  RATE_LIMIT_WINDOW: z.string().min(1).default("1 minute"),
+
   /** 可选：Tracker 的独立公开地址；未设置时与 KYOKKOU_BASE_URL 相同。 */
   TRACKER_PUBLIC_URL: z.string().url().optional(),
 
@@ -69,6 +77,9 @@ export type AppConfig = {
   instanceId: string;
   cookieSecure: boolean;
   trustProxy: boolean;
+  /** 每 IP 每窗口的最大请求数；0 = 关闭限流。 */
+  rateLimitMax: number;
+  rateLimitWindow: string;
   smtp: SmtpConfig | null;
 };
 
@@ -137,6 +148,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       data.TRUST_PROXY === undefined
         ? data.NODE_ENV === "production"
         : data.TRUST_PROXY === "true",
+    rateLimitMax: data.RATE_LIMIT_MAX,
+    rateLimitWindow: data.RATE_LIMIT_WINDOW,
     smtp,
   };
 }

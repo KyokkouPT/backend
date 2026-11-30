@@ -1363,3 +1363,50 @@ docs/29 的 NexusPHP `agent_allowed_family` + `agent_allowed_exception` 是正�
 ### 顺手修正
 `frontend/next.config.ts` 的注释原来写着"announce/scrape 由 app/announce/[[...passkey]]/route.ts 反代"，
 但**那个文件不存在**。改成如实描述：生产由前端 Nginx 原样转发，本地不经 Nginx 时 Tracker 需直连后端端口。
+
+## I2 · 性能压测基线 + 可调限流
+
+### 先解决一个前置问题
+全局限流原本硬编码 600/min，压测会被它挡住 —— 测到的只是限流器性能。
+新增环境变量 `RATE_LIMIT_MAX`（0 = 关闭）与 `RATE_LIMIT_WINDOW`，
+`server.ts` 按配置传给 `buildApp`；默认值保持不变（600 / 1 minute），
+所以升级不改变现有行为。`test/config-rate-limit.test.ts` 四个用例锁住解析。
+
+### 压测脚本 `scripts/loadtest.mjs`（零依赖）
+不用 k6/ab：目标机器不一定有，而用 Node 打自己就能说明「单进程 + 数据库」的真实表现。
+- 模式 `announce` / `browse` / `bootstrap` / `mixed`；
+- 自动从 SQLite 读 passkey 与 info_hash（也可 `--passkey` / `--info-hash` 显式给）；
+- announce 用真实 `-qB4650-` 前缀（命中 qbittorrent 分支），每请求不同 peer_id；
+- 必须读完 body 才记延迟（否则测的是响应头到达）；
+- 有 20 次预热，避免冷启动污染 p95；
+- 非 2xx/3xx 以非零码退出，可进 CI。
+
+### 实测结果（32 核，客户端与服务端同机，SQLite WAL，限流关闭）
+**announce：**
+
+| 并发 | RPS | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- |
+| 10 | **360.3** | 26.1 | 44.0 | 56.7 |
+| 30 | 269.7 | 109.5 | 138.8 | 153.6 |
+| 60 | 226.8 | 261.2 | 314.0 | 331.0 |
+
+**读路径：** 浏览 1145 RPS（p95 12.6ms，并发 10）、bootstrap 1356 RPS（p95 20.1ms，并发 20）；
+mixed（60% announce）312 RPS（p95 114ms，并发 20）。
+
+### 关键发现：吞吐随并发**下降**
+并发 10 → 30，RPS 掉 25%，p95 涨 3 倍。如果是 CPU 不够，RPS 应该持平或上升；
+现在「RPS 下降 + 延迟线性上升」是**排队**的典型形态。
+串行点在 announce 的写事务上（peers / snatches / users / hnr 四张表一个事务），
+SQLite 是单写者模型 —— 这是模型限制，不是代码 bug。
+
+对私有站够用：10k 常驻 peer × 30 分钟间隔 ≈ 5.5 RPS，离 360 很远。
+需要横向扩展时按 `docs/23-performance-multi-instance.md` 换 MySQL/PostgreSQL + 多实例。
+
+### 文档
+新增 `backend/docs/performance.md`：环境、结果表、读法、瓶颈归因、
+「什么时候该换库」的判断表、复现命令，以及四条**已知测量偏差**
+（同机测、数据集小、tsx 转译、未含 TLS）。
+
+### 验收
+- 四库矩阵 67 文件 637 测试通过；后端 typecheck + build 通过。
+- 压测脚本在隔离库 `qa-load.db` 上跑出上表数据，跑完已清理。

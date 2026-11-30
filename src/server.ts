@@ -49,7 +49,17 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const app = buildApp({ db, config }, { logger: { level: config.logLevel } });
+  const app = buildApp(
+    {
+      db,
+      config,
+      // 0 表示显式关闭限流（压测/自建反代后集中入口时用），否则按配置的窗口与上限。
+      ...(config.rateLimitMax === 0
+        ? { rateLimit: false as const }
+        : { rateLimit: { max: config.rateLimitMax, timeWindow: config.rateLimitWindow } }),
+    },
+    { logger: { level: config.logLevel } },
+  );
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, "shutting down");

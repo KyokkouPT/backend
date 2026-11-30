@@ -23,7 +23,8 @@
     "backup": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts",
     "backup:create": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts create",
     "backup:verify": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts verify",
-    "backup:dry-run": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts dry-run"
+    "backup:dry-run": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts dry-run",
+    "loadtest": "node scripts/loadtest.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.3",
