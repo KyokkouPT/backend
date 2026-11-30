@@ -246,3 +246,94 @@ describe("删除", () => {
     expect(self.statusCode).toBe(200);
   });
 });
+
+describe("配额", () => {
+  /** 直接把设置写库，避免每步都走 PUT。 */
+  async function setQuota(patch: { daily_image_count?: number; total_bytes_per_user?: number }) {
+    const row = await ctx.db
+      .selectFrom("site_settings")
+      .select("value_json")
+      .where("key", "=", "uploads")
+      .executeTakeFirst();
+    const current = row ? (JSON.parse(row.value_json) as Record<string, unknown>) : {};
+    const value = JSON.stringify({ ...current, ...patch });
+    await ctx.db
+      .insertInto("site_settings")
+      .values({ key: "uploads", value_json: value, updated_at: Date.now() })
+      .onConflict((oc) => oc.column("key").doUpdateSet({ value_json: value, updated_at: Date.now() }))
+      .execute();
+  }
+
+  it("超过 24 小时张数上限返回 429", async () => {
+    await setQuota({ daily_image_count: 2, total_bytes_per_user: 0 });
+    expect((await upload(axue, { name: "a.png", bytes: PNG })).statusCode).toBe(201);
+    expect((await upload(axue, { name: "b.png", bytes: PNG })).statusCode).toBe(201);
+
+    const third = await upload(axue, { name: "c.png", bytes: PNG });
+    expect(third.statusCode).toBe(429);
+    expect((third.json() as { code: string }).code).toBe("upload_daily_limit");
+  });
+
+  it("张数上限只算最近 24 小时", async () => {
+    await setQuota({ daily_image_count: 1, total_bytes_per_user: 0 });
+    // 塞一条 25 小时前的记录，不该占今天的额度
+    await ctx.db.insertInto("uploads").values({
+      user_id: axue.userId,
+      kind: "image",
+      mime: "image/png",
+      ext: "png",
+      filename: "old.png",
+      size: PNG.length,
+      sha256: "old",
+      blob: PNG,
+      created_at: Date.now() - 25 * 60 * 60 * 1000,
+    }).execute();
+
+    expect((await upload(axue, { name: "today.png", bytes: PNG })).statusCode).toBe(201);
+  });
+
+  it("累计容量上限返回 403；0 表示不限制", async () => {
+    // 上限设为「两张图的大小」，第三张必然超
+    await setQuota({ daily_image_count: 0, total_bytes_per_user: PNG.length * 2 });
+    expect((await upload(axue, { name: "1.png", bytes: PNG })).statusCode).toBe(201);
+    expect((await upload(axue, { name: "2.png", bytes: PNG })).statusCode).toBe(201);
+
+    const third = await upload(axue, { name: "3.png", bytes: PNG });
+    expect(third.statusCode).toBe(403);
+    expect((third.json() as { code: string }).code).toBe("upload_storage_limit");
+
+    await setQuota({ daily_image_count: 0, total_bytes_per_user: 0 });
+    expect((await upload(axue, { name: "4.png", bytes: PNG })).statusCode).toBe(201);
+  });
+
+  it("配额按用户隔离", async () => {
+    await setQuota({ daily_image_count: 1, total_bytes_per_user: 0 });
+    expect((await upload(axue, { name: "a.png", bytes: PNG })).statusCode).toBe(201);
+    // axue 用满了，admin 仍可上传
+    expect((await upload(admin, { name: "b.png", bytes: PNG })).statusCode).toBe(201);
+  });
+
+  it("quota 接口返回用量与限额", async () => {
+    await setQuota({ daily_image_count: 5, total_bytes_per_user: 1024 });
+    await upload(axue, { name: "a.png", bytes: PNG });
+
+    const res = await ctx.app.inject({
+      method: "GET",
+      url: `${API_PREFIX}/uploads/quota`,
+      headers: headers(axue),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      enabled: boolean;
+      used_today: number;
+      daily_limit: number;
+      used_bytes: number;
+      total_limit: number;
+    };
+    expect(body.enabled).toBe(true);
+    expect(body.used_today).toBe(1);
+    expect(body.daily_limit).toBe(5);
+    expect(body.used_bytes).toBe(PNG.length);
+    expect(body.total_limit).toBe(1024);
+  });
+});

@@ -1,10 +1,10 @@
 import type { FastifyPluginAsync } from "fastify";
-import { API_PREFIX, PERMISSIONS, uploadImageResponse } from "@kyokkou/contracts";
+import { API_PREFIX, PERMISSIONS, uploadImageResponse, uploadQuotaResponse } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { HttpProblem, badRequest, notFound } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
-import { deleteImage, getImage, saveImage } from "../lib/uploads.js";
+import { deleteImage, getImage, loadUploadQuota, saveImage } from "../lib/uploads.js";
 
 /**
  * 统一上传接口。
@@ -61,6 +61,8 @@ export function uploadRoutes(deps: { db: Db }): FastifyPluginAsync {
         bytes,
         filename,
         maxBytes: settings.uploads.max_image_bytes,
+        dailyCount: settings.uploads.daily_image_count,
+        totalBytes: settings.uploads.total_bytes_per_user,
       });
 
       return reply.status(201).send(
@@ -72,6 +74,23 @@ export function uploadRoutes(deps: { db: Db }): FastifyPluginAsync {
           size: result.size,
         }),
       );
+    });
+
+    /** 当前用户的用量与限额；编辑器用它显示"今天还能传几张"。 */
+    app.get(`${API_PREFIX}/uploads/quota`, async (request) => {
+      const auth = requireAuth(request);
+      const settings = await loadSettings(db);
+      const quota = await loadUploadQuota(db, Number(auth.user.id), {
+        dailyCount: settings.uploads.daily_image_count,
+        totalBytes: settings.uploads.total_bytes_per_user,
+      });
+      return uploadQuotaResponse.parse({
+        enabled: settings.uploads.images_enabled,
+        used_today: quota.usedToday,
+        daily_limit: quota.dailyLimit,
+        used_bytes: quota.usedBytes,
+        total_limit: quota.totalLimit,
+      });
     });
 
     app.get(`${API_PREFIX}/uploads/:id`, async (request, reply) => {

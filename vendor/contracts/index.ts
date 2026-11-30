@@ -268,6 +268,10 @@ export const bootstrap = z.object({
   uploads: z.object({
     images_enabled: z.boolean(),
     max_image_bytes: z.number().int(),
+    /** 每人 24 小时内最多张数；0 = 不限制。 */
+    daily_image_count: z.number().int(),
+    /** 每人累计容量上限；0 = 不限制。 */
+    total_bytes_per_user: z.number().int(),
   }),
 });
 export type Bootstrap = z.infer<typeof bootstrap>;
@@ -993,6 +997,18 @@ export const torrentDetail = torrentSummary.extend({
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
 /* ============================ 统一上传 ============================ */
+
+/** 当前用户的上传用量与限额，供编辑器显示"还剩多少"。 */
+export const uploadQuotaResponse = z.object({
+  enabled: z.boolean(),
+  /** 最近 24 小时已上传张数。 */
+  used_today: z.number().int(),
+  daily_limit: z.number().int(),
+  /** 累计占用字节。 */
+  used_bytes: z.number().int(),
+  total_limit: z.number().int(),
+});
+export type UploadQuotaResponse = z.infer<typeof uploadQuotaResponse>;
 
 export const uploadImageResponse = z.object({
   ok: z.literal(true),
@@ -2417,6 +2433,10 @@ export const staffSettings = z.object({
     /** 关闭后只挡新上传，已有图片仍可访问。 */
     images_enabled: z.boolean(),
     max_image_bytes: z.number().int(),
+    /** 每人 24 小时内最多张数；0 = 不限制。 */
+    daily_image_count: z.number().int(),
+    /** 每人累计容量上限；0 = 不限制。 */
+    total_bytes_per_user: z.number().int(),
   }),
 });
 export type StaffSettings = z.infer<typeof staffSettings>;

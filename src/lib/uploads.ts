@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db/db.js";
-import { badRequest, forbidden, notFound } from "./problem.js";
+import { HttpProblem, badRequest, forbidden, notFound } from "./problem.js";
 
 /**
  * 统一上传。
@@ -68,6 +68,50 @@ export function cleanFilename(raw: string): string {
   return (cleaned.length > 0 ? cleaned : "image").slice(0, 190);
 }
 
+/** 24 小时滚动窗口的起点。 */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 读取某个用户的上传用量。
+ *
+ * 用**滚动 24 小时**而不是"自然日 + 时区"：站点可能跨时区，
+ * 自然日会带来"几点算明天"的歧义，滚动窗口对用户也更公平。
+ */
+export async function loadUploadQuota(
+  db: Db,
+  userId: number,
+  limits: { dailyCount: number; totalBytes: number },
+  now = Date.now(),
+): Promise<{
+  usedToday: number;
+  dailyLimit: number;
+  usedBytes: number;
+  totalLimit: number;
+}> {
+  const [recent, total] = await Promise.all([
+    db
+      .selectFrom("uploads")
+      .select((eb) => eb.fn.countAll<number>().as("count"))
+      .where("user_id", "=", userId)
+      .where("kind", "=", "image")
+      .where("created_at", ">", now - DAY_MS)
+      .executeTakeFirst(),
+    db
+      .selectFrom("uploads")
+      .select((eb) => eb.fn.sum<number>("size").as("bytes"))
+      .where("user_id", "=", userId)
+      .where("kind", "=", "image")
+      .executeTakeFirst(),
+  ]);
+
+  return {
+    usedToday: Number(recent?.count ?? 0),
+    dailyLimit: limits.dailyCount,
+    usedBytes: Number(total?.bytes ?? 0),
+    totalLimit: limits.totalBytes,
+  };
+}
+
 export async function saveImage(
   db: Db,
   input: {
@@ -75,6 +119,9 @@ export async function saveImage(
     bytes: Buffer;
     filename: string;
     maxBytes: number;
+    /** 配额；0 表示不限制。 */
+    dailyCount: number;
+    totalBytes: number;
     now?: number;
   },
 ): Promise<{ id: number; mime: string; size: number; url: string }> {
@@ -88,11 +135,32 @@ export async function saveImage(
     );
   }
 
+  // 配额在类型校验之后、写入之前检查：先确认是合法图片，再谈额度。
   const kind = detectImageType(input.bytes);
   if (!kind) {
     throw badRequest(
       "unsupported_image",
       "只支持 PNG / JPEG / GIF / WebP；不支持 SVG（可携带脚本）",
+    );
+  }
+
+  const quota = await loadUploadQuota(db, input.userId, {
+    dailyCount: input.dailyCount,
+    totalBytes: input.totalBytes,
+  }, now);
+
+  if (input.dailyCount > 0 && quota.usedToday >= input.dailyCount) {
+    throw new HttpProblem(
+      429,
+      "upload_daily_limit",
+      `24 小时内最多上传 ${String(input.dailyCount)} 张图片，请稍后再试`,
+    );
+  }
+  if (input.totalBytes > 0 && quota.usedBytes + input.bytes.length > input.totalBytes) {
+    throw new HttpProblem(
+      403,
+      "upload_storage_limit",
+      `个人图床空间已满（上限 ${(input.totalBytes / 1024 / 1024).toFixed(0)} MB）`,
     );
   }
 

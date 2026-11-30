@@ -161,6 +161,10 @@ export const uploadsSettings = z.object({
   images_enabled: z.boolean().default(true),
   // 上限跟全局 multipart 限制（5MB）对齐，改大了也传不上来，不如早点拒绝。
   max_image_bytes: z.number().int().min(16 * 1024).max(5 * 1024 * 1024).default(2 * 1024 * 1024),
+  /** 每人 24 小时内最多上传张数；0 = 不限制。 */
+  daily_image_count: z.number().int().min(0).max(10000).default(30),
+  /** 每人累计容量上限（字节）；0 = 不限制。 */
+  total_bytes_per_user: z.number().int().min(0).default(100 * 1024 * 1024),
 });
 
 export const settingsSchema = z.object({
@@ -176,7 +180,12 @@ export const settingsSchema = z.object({
   bonus: bonusSettings,
   seed_points: seedPointsSettings,
   shop: shopSettings,
-  uploads: uploadsSettings.default({ images_enabled: true, max_image_bytes: 2 * 1024 * 1024 }),
+  uploads: uploadsSettings.default({
+    images_enabled: true,
+    max_image_bytes: 2 * 1024 * 1024,
+    daily_image_count: 30,
+    total_bytes_per_user: 100 * 1024 * 1024,
+  }),
 });
 
 export type SiteSettings = z.infer<typeof siteSettings>;
@@ -235,6 +244,8 @@ export const DEFAULT_SETTINGS: Settings = {
   uploads: {
     images_enabled: true,
     max_image_bytes: 2 * 1024 * 1024,
+    daily_image_count: 30,
+    total_bytes_per_user: 100 * 1024 * 1024,
   },
   economy: {
     bonus_enabled: true,

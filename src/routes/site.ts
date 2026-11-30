@@ -597,6 +597,8 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         uploads: {
           images_enabled: settings.uploads.images_enabled,
           max_image_bytes: settings.uploads.max_image_bytes,
+          daily_image_count: settings.uploads.daily_image_count,
+          total_bytes_per_user: settings.uploads.total_bytes_per_user,
         },
       });
     });
