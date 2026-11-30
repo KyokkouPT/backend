@@ -646,6 +646,22 @@ export interface TwofaRecoveryCodesTable {
   created_at: number;
 }
 
+export interface CommentsTable {
+  id: Generated<number>;
+  torrent_id: number;
+  user_id: number;
+  /** 非空表示这是对另一条评论的回复；只允许一层。 */
+  parent_id: number | null;
+  body: string;
+  edited_at: number | null;
+  edited_by: number | null;
+  /** 站务软删除；null 表示未删除。 */
+  deleted_at: number | null;
+  deleted_by: number | null;
+  delete_reason: string | null;
+  created_at: number;
+}
+
 export interface ReportsTable {
   id: Generated<number>;
   reporter_id: number;
@@ -825,6 +841,7 @@ export interface Database {
   requests: RequestsTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
+  comments: CommentsTable;
   reports: ReportsTable;
   anomalies: AnomaliesTable;
   appeals: AppealsTable;

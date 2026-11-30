@@ -79,6 +79,7 @@ describe("migrations", () => {
         { version: 49, name: "friends_blocks" },
         { version: 50, name: "hnr_pardon" },
         { version: 51, name: "user_rainbow" },
+        { version: 52, name: "comments" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

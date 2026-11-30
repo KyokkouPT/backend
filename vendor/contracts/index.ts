@@ -982,6 +982,79 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ 评论 ============================ */
+
+/** 单条评论。`replies` 只在一层回复里出现（回复的回复不允许）。 */
+export const commentItem = z.object({
+  id: z.number().int(),
+  torrent_id: z.number().int(),
+  torrent_name: z.string(),
+  author_id: z.number().int(),
+  author_name: z.string(),
+  author_class: classBrief,
+  body: z.string(),
+  /** 回复的目标；null 表示顶层评论。 */
+  parent_id: z.number().int().nullable(),
+  /** 被回复者的名字，仅用于「回复 @xxx」展示。 */
+  reply_to: z.string().nullable(),
+  created_at: z.number(),
+  edited_at: z.number().nullable(),
+  /** 站务删除后仍返回，body 已被替换为占位文案。 */
+  deleted: z.boolean(),
+  delete_reason: z.string().nullable(),
+  /** 我的权限决定的可用操作。 */
+  can_edit: z.boolean(),
+  can_delete: z.boolean(),
+  replies: z.array(
+    z.object({
+      id: z.number().int(),
+      author_id: z.number().int(),
+      author_name: z.string(),
+      author_class: classBrief,
+      body: z.string(),
+      reply_to: z.string().nullable(),
+      created_at: z.number(),
+      edited_at: z.number().nullable(),
+      deleted: z.boolean(),
+      delete_reason: z.string().nullable(),
+      can_edit: z.boolean(),
+      can_delete: z.boolean(),
+    }),
+  ),
+});
+export type CommentItem = z.infer<typeof commentItem>;
+
+export const commentsResponse = z.object({
+  items: z.array(commentItem),
+  total: z.number().int(),
+  next_cursor: z.number().int().nullable(),
+  /** 当前用户能否在本帖评论（等级/封禁/锁定决定）。 */
+  can_comment: z.boolean(),
+  /** 不能评论时的原因，供前端直接展示。 */
+  cannot_reason: z.string().nullable(),
+  /** 当前用户是否可站务删除任意评论（`comment.moderate`）。 */
+  can_moderate: z.boolean(),
+});
+export type CommentsResponse = z.infer<typeof commentsResponse>;
+
+export const createCommentBody = z.object({
+  body: z.string().min(1).max(4000),
+  /** 回复某条评论；必须是顶层评论的 id。 */
+  parent_id: z.number().int().positive().nullable().default(null),
+});
+export type CreateCommentBody = z.infer<typeof createCommentBody>;
+
+export const updateCommentBody = z.object({
+  body: z.string().min(1).max(4000),
+});
+export type UpdateCommentBody = z.infer<typeof updateCommentBody>;
+
+/** 站务删除评论：理由必填，与其它处罚一致。 */
+export const deleteCommentBody = z.object({
+  reason: z.string().min(2).max(200),
+});
+export type DeleteCommentBody = z.infer<typeof deleteCommentBody>;
+
 /* ============================ 公式预设 ============================ */
 
 /**

@@ -825,3 +825,52 @@ docs/29 §13.7：NexusPHP 商店 22 种商品里有「彩虹 ID（用户名渐�
 - **自助解封**（`self_enable`）：本项目已有申诉系统，封禁用户走申诉由站务判断；
   再开一条"花魔力即可解封"会绕过站务判断，且封禁用户无法登录，需要另建免登录入口。
   这是产品决策，不在本轮自行实现。
+
+## F1 · 种子评论（schema 52）
+
+### 缺口
+全站没有评论能力：`torrents` 表连 `comments` 计数字段都没有。
+docs/29 §16.5 把 `comment.php`（12.7KB）标为 ❌，§9 标代价 L。
+
+### 本次实现
+- 迁移 `052_comments`：`comments`
+  （`torrent_id` / `user_id` / `parent_id` / `body` / `edited_at` / `edited_by` /
+  `deleted_at` / `deleted_by` / `delete_reason` / `created_at`），
+  索引：`(torrent_id, id)`、`user_id`、`parent_id`。
+- `lib/comments.ts`：
+  - `listComments`：顶层评论分页（`before` 游标）+ 一次取该页所有回复；
+    `total` 与列表**同口径**（扣掉被屏蔽者），避免"显示 10 条实际 8 条"；
+  - `createComment`：一层回复校验（回复的回复 → 400 `reply_depth_exceeded`）、
+    跨种子回复 → 404、回复被屏蔽者 → 403 `comment_blocked`；
+  - `updateComment`：**只允许作者本人**；站务改别人的话被拒 —— 那是篡改证据；
+  - `deleteComment`：软删 + 理由 + 审计；删顶层连带隐藏回复，返回 `removed` 条数；
+  - `listCommentsForStaff`：含已删评论，供举报核查。
+- 接口：
+  - `GET /torrents/:id/comments`（登录即可，返回 `can_comment` / `cannot_reason` / `can_moderate`）
+  - `POST /torrents/:id/comments`（`comment.post` + CSRF）
+  - `PUT /comments/:id`（作者本人 + CSRF）
+  - `DELETE /comments/:id`（作者自删免理由；站务 `comment.moderate` + 理由 + 审计）
+  - `GET /staff/torrents/:id/comments`（`staff.reports` 或 `comment.moderate`）
+- 权限点复用已有的 `comment.post` / `comment.moderate`（B 阶段就在类默认值里，
+  一直没被消费 —— 这轮才真正接线）。
+
+### 设计取舍
+- **只做一层回复**：再深就是论坛，而项目明确不做论坛。两层足够表达"问答"。
+- **屏蔽是双向不可见**：被任一方屏蔽时评论不进列表、也不进 `total`，
+  与好友模块"看不到这个人"的语义一致；也不能回复被屏蔽者的评论。
+- **评论不做点赞/感谢**：`thanks` 是 NexusPHP 的独立玩法，本项目未规划，
+  不建半套（建了不用比没有更糟）。
+- **未登录不请求评论接口**：接口要求登录，详情页直接给"登录后查看"提示。
+
+### 验收
+- `test/comments.test.ts` 18 项：发表/列表/作者可编辑删除、他人不可编辑删除、
+  空内容与超长、缺 CSRF/未登录、回复与 `reply_to`、禁止二层回复、跨种子回复 404、
+  屏蔽后不可见且 `total` 同口径、不能回复被屏蔽者、编辑写 `edited_at`、
+  站务不能改别人内容、作者自删免理由、站务删需理由+审计、连删回复计数、
+  重复删除 400、分页游标、站务视图含已删、无权限 403、`can_moderate` 标记。
+- 四库矩阵 55 文件 505 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：发评论 → 计数 1 条 → 回复（占位符变「回复 axue…」，列表显示「回复 axue」、
+  计数 2 条）→ 编辑（显示「已编辑」）→ 换 root 屏蔽 axue 后**看不到**该评论且计数归零 →
+  换 lightbringer 出现「站务删除」→ 填理由删除 → 占位文案 + 「已删除：广告刷屏」。
+  截图 `_screenshots/f1-comments.png`、`f1-comments-reply.png`、
+  `f1-comments-blocked.png`、`f1-comments-moderated.png`（未做视觉复核）。

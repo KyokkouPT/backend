@@ -40,6 +40,7 @@ import { favoriteRoutes } from "./routes/favorites.js";
 import { donationRoutes } from "./routes/donations.js";
 import { friendRoutes } from "./routes/friends.js";
 import { hnrRoutes } from "./routes/hnr.js";
+import { commentRoutes } from "./routes/comments.js";
 import { setupRoutes } from "./routes/setup.js";
 import { downloadRulesRoutes } from "./routes/download-rules.js";
 import { loginSecurityRoutes } from "./routes/login-security.js";
@@ -155,6 +156,7 @@ export function buildApp(deps: AppDeps, options: FastifyServerOptions = {}): Fas
   app.register(donationRoutes({ db: deps.db }));
   app.register(friendRoutes({ db: deps.db }));
   app.register(hnrRoutes({ db: deps.db }));
+  app.register(commentRoutes({ db: deps.db }));
   app.register(setupRoutes(deps));
   app.register(downloadRulesRoutes(deps));
   app.register(loginSecurityRoutes(deps));
