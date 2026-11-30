@@ -113,6 +113,7 @@ export const OWNER_PERMISSIONS = [
   "torrent.pin",
   "torrent.promote",
   "comment.moderate",
+  "subtitle.manage",
   "user.view_anonymous",
 ] as const;
 
@@ -381,6 +382,7 @@ export const DEFAULT_CLASSES: DefaultClass[] = [
       "torrent.pin",
       "torrent.promote",
       "comment.moderate",
+  "subtitle.manage",
       "user.view_anonymous",
     ],
     inviteQuota: 0,

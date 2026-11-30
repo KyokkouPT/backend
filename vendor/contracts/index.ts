@@ -985,6 +985,85 @@ export const torrentDetail = torrentSummary.extend({
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
 
+/* ============================ 字幕 ============================ */
+
+/** 字幕语言白名单；新增语种改这里即可（后端校验同一份列表）。 */
+export const SUBTITLE_LANGS = [
+  "zh",
+  "zh-tw",
+  "en",
+  "ja",
+  "ko",
+  "fr",
+  "de",
+  "es",
+  "ru",
+  "pt",
+  "it",
+  "th",
+  "vi",
+  "id",
+] as const;
+export type SubtitleLang = (typeof SUBTITLE_LANGS)[number];
+
+export const SUBTITLE_LANG_LABEL: Record<string, string> = {
+  zh: "简体中文",
+  "zh-tw": "繁體中文",
+  en: "English",
+  ja: "日本語",
+  ko: "한국어",
+  fr: "Français",
+  de: "Deutsch",
+  es: "Español",
+  ru: "Русский",
+  pt: "Português",
+  it: "Italiano",
+  th: "ไทย",
+  vi: "Tiếng Việt",
+  id: "Bahasa Indonesia",
+};
+
+/** 字幕扩展名白名单：只收纯文本字幕格式，拒收二进制字幕（解析成本高）。 */
+export const SUBTITLE_EXTS = ["srt", "ass", "ssa", "vtt", "sub", "idx", "sup"] as const;
+
+export const subtitleItem = z.object({
+  id: z.number().int(),
+  torrent_id: z.number().int(),
+  lang: z.string(),
+  lang_label: z.string(),
+  title: z.string(),
+  filename: z.string(),
+  ext: z.string(),
+  size: z.number().int(),
+  hits: z.number().int(),
+  /** 匿名字幕返回 null，前端显示「匿名」。 */
+  uploader_name: z.string().nullable(),
+  anonymous: z.boolean(),
+  created_at: z.number(),
+  /** 是不是我上传的（决定删除要不要填理由）。 */
+  is_mine: z.boolean(),
+  can_delete: z.boolean(),
+});
+export type SubtitleItem = z.infer<typeof subtitleItem>;
+
+export const subtitlesResponse = z.object({
+  items: z.array(subtitleItem),
+  /** 当前用户能否给这颗种子传字幕。 */
+  can_upload: z.boolean(),
+  /** 当前用户是否有字幕管理权（`subtitle.manage`）。 */
+  can_manage: z.boolean(),
+  cannot_reason: z.string().nullable(),
+  /** 单文件上限（字节），前端据此提示。 */
+  max_bytes: z.number().int(),
+});
+export type SubtitlesResponse = z.infer<typeof subtitlesResponse>;
+
+export const deleteSubtitleBody = z.object({
+  /** 作者自删可不填；站务删除必填（≥2 字）。 */
+  reason: z.string().max(200).optional(),
+});
+export type DeleteSubtitleBody = z.infer<typeof deleteSubtitleBody>;
+
 /* ============================ 私信 ============================ */
 
 /** 会话列表项。 */

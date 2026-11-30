@@ -54,6 +54,8 @@ import { migration052 } from "./052_comments.js";
 import { migration053 } from "./053_private_messages.js";
 import { migration054 } from "./054_request_votes.js";
 import { migration055 } from "./055_backfill_request_vote.js";
+import { migration056 } from "./056_subtitles.js";
+import { migration057 } from "./057_torrent_blob_longblob.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -112,6 +114,8 @@ export const migrations: Migration[] = [
   migration053,
   migration054,
   migration055,
+  migration056,
+  migration057,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

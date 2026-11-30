@@ -617,6 +617,25 @@ export interface RequestsTable {
   reject_reason: string | null;
 }
 
+export interface SubtitlesTable {
+  id: Generated<number>;
+  torrent_id: number;
+  user_id: number;
+  /** ISO 639-1 小写，允许 "zh-tw" 这类带地区的写法。 */
+  lang: string;
+  title: string;
+  filename: string;
+  ext: string;
+  size: number;
+  anonymous: number;
+  hits: number;
+  subtitle_blob: Buffer;
+  deleted_at: number | null;
+  deleted_by: number | null;
+  delete_reason: string | null;
+  created_at: number;
+}
+
 export interface RequestVotesTable {
   id: Generated<number>;
   request_id: number;
@@ -885,6 +904,7 @@ export interface Database {
   invites: InvitesTable;
   requests: RequestsTable;
   request_votes: RequestVotesTable;
+  subtitles: SubtitlesTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

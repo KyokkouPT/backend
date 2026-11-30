@@ -31,6 +31,8 @@ import { migration052 } from "../src/db/migrations/052_comments.js";
 import { migration053 } from "../src/db/migrations/053_private_messages.js";
 import { migration054 } from "../src/db/migrations/054_request_votes.js";
 import { migration055 } from "../src/db/migrations/055_backfill_request_vote.js";
+import { migration056 } from "../src/db/migrations/056_subtitles.js";
+import { migration057 } from "../src/db/migrations/057_torrent_blob_longblob.js";
 import { getAccountErasureSettings, previewAccountErasure, saveAccountErasureSettings, runAccountErasure } from "../src/lib/account-erasure.js";
 import { getInactivityPolicy, saveInactivityPolicy, runAccountInactivity } from "../src/lib/account-inactivity.js";
 import { acceptDownloadRules, assertDownloadRulesAccepted, publishDownloadRules, saveDownloadRulesDraft } from "../src/lib/download-rules.js";
@@ -97,6 +99,10 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         await migration054.up({ db, dialect: database.driver });
         await migration055.up({ db, dialect: database.driver });
         await migration055.up({ db, dialect: database.driver });
+        await migration056.up({ db, dialect: database.driver });
+        await migration056.up({ db, dialect: database.driver });
+        await migration057.up({ db, dialect: database.driver });
+        await migration057.up({ db, dialect: database.driver });
         await migration038.up({ db, dialect: database.driver });
         await migration037.up({ db, dialect: database.driver });
         await migration035.up({ db, dialect: database.driver });
@@ -122,6 +128,38 @@ describe.skipIf(process.env.KP_DATABASE_MATRIX !== "1")("isolated Docker SQL mat
         const outcomes = await Promise.allSettled([verifyEmailToken(db, token), verifyEmailToken(db, token)]);
         expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
         expect((await db.selectFrom("users").select("email").where("id", "=", user.id).executeTakeFirstOrThrow()).email).toBe(target);
+        // 大二进制回归：MySQL 的 BLOB 只有 64KB，2MB 字幕 / 5MB 种子必须先改成 longblob。
+        // 这条用例专门盯住"类型写小了，SQLite/PG 绿、MySQL 红"的情况。
+        const bigBytes = randomBytes(1_200_000);
+        const seededTorrent = await db.selectFrom("torrents").select("id").limit(1).execute();
+        if (seededTorrent.length > 0) {
+          const tid = Number(seededTorrent[0]!.id);
+          await db.insertInto("subtitles").values({
+            torrent_id: tid,
+            user_id: Number(user.id),
+            lang: "zh",
+            title: "matrix big subtitle",
+            filename: "big.srt",
+            ext: "srt",
+            size: bigBytes.length,
+            anonymous: 0,
+            hits: 0,
+            subtitle_blob: bigBytes,
+            deleted_at: null,
+            deleted_by: null,
+            delete_reason: null,
+            created_at: Date.now(),
+          }).execute();
+          const stored = await db.selectFrom("subtitles").select("subtitle_blob").where("title", "=", "matrix big subtitle").executeTakeFirstOrThrow();
+          expect(Buffer.from(stored.subtitle_blob as unknown as ArrayBuffer).length).toBe(bigBytes.length);
+
+          // torrents.torrent_blob 同样要用大文件验证（057 迁移只对 MySQL 生效）。
+          await db.updateTable("torrents").set({ torrent_blob: bigBytes }).where("id", "=", tid).execute();
+          const torrentStored = await db.selectFrom("torrents").select("torrent_blob").where("id", "=", tid).executeTakeFirstOrThrow();
+          expect(Buffer.from(torrentStored.torrent_blob as unknown as ArrayBuffer).length).toBe(bigBytes.length);
+          await db.updateTable("torrents").set({ torrent_blob: null }).where("id", "=", tid).execute();
+        }
+
         const template = await db.selectFrom("users").selectAll().where("id", "=", user.id).executeTakeFirstOrThrow();
         const { id: _id, ...fields } = template;
         const ipHash = randomBytes(32).toString("hex");

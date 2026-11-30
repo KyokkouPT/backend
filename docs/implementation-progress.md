@@ -976,3 +976,55 @@ docs/29 §14.2 的 offers 机制是「先投票、够票才允许上传」，本
   投支持（1/0）→ 再点变撤票（0/0）→ 投反对（0/1）→ 改回支持（1/0）；
   运营设置里「求种投票期 = 7」「最低支持票 = 3」。
   截图 `_screenshots/f3-request-votes.png`、`f3-vote-settings.png`（未做视觉复核）。
+
+## F4 · 字幕（schema 57）
+
+### 缺口
+全站没有字幕能力（docs/29 §14.3 的 `subs`）。`subtitle.upload` 权限点从 B 阶段就存在，
+但没有任何代码消费它。
+
+### 本次实现
+- 迁移 `056_subtitles`：`subtitles`
+  （`torrent_id` / `user_id` / `lang` / `title` / `filename` / `ext` / `size` /
+  `anonymous` / `hits` / `subtitle_blob` / `deleted_*` / `created_at`），
+  索引 `(torrent_id, id)` 与 `user_id`。
+- `lib/subtitles.ts`：
+  - 文件名**只取最后一段**（挡路径穿越）+ 扩展名白名单（srt/ass/ssa/vtt/sub/idx/sup，
+    不收二进制字幕格式）；
+  - 语言白名单（14 种，`SUBTITLE_LANGS`），不接受任意字符串 ——
+    否则"语言"会退化成第二个自由标签系统；
+  - 单文件 ≤ 2MB；同种子 + 同语言 + 同标题判重（字幕版本有差异，
+    不该被静默覆盖）；
+  - 下载时 `hits + 1`，响应 `no-store` + RFC 5987 文件名（中文名不乱码）；
+  - 匿名：对别人隐藏上传者，**本人与站务仍可见**；
+  - 软删：作者自删免理由，站务删别人的必须给理由并写审计。
+- 接口：`GET/POST /torrents/:id/subtitles`、`GET /subtitles/:id/download`、`DELETE /subtitles/:id`。
+- 权限：新增 `subtitle.manage`；沿用已有的 `subtitle.upload`。
+- 前端：详情页字幕区（语言下拉、标题、匿名勾选、下载、删除），
+  游客可看列表但不能上传；自己删不需要理由，删别人的会先要理由。
+
+### 顺带修掉一个真实的数据隐患
+`001_init` 用 Kysely 的 `blob` 建 `torrents.torrent_blob`，而 Kysely **不做类型映射**：
+- PostgreSQL 上 `blob` 直接报 `type "blob" does not exist`（这次建字幕表时撞出来的）；
+- MySQL/MariaDB 上 `blob` = **64KB 上限**，而接口允许上传 5MB 的 `.torrent`
+  —— 超过 64KB 就会 `Data too long`。SQLite 无限制、PG 用 bytea，
+  所以本地与 PG 一直是绿的，问题只在 MySQL/MariaDB 上潜伏。
+
+处理：
+- 字幕表按方言建：PG `bytea`、SQLite `blob`、MySQL/MariaDB `LONGBLOB`
+  （Kysely 的类型白名单里没有 `longblob`，用 `sql` 片段绕过校验）；
+- 新增迁移 `057_torrent_blob_longblob`：只对 MySQL/MariaDB 把 `torrent_blob` 改成 `longblob`，
+  可重复执行；
+- 四库矩阵增加**大二进制回归**：写入并读回 1.2MB 的 `subtitle_blob` 与 `torrent_blob`，
+  长度必须一致 —— 这条用例专门盯"类型写小了，SQLite/PG 绿、MySQL 红"。
+
+### 验收
+- `test/subtitles.test.ts` 14 项：路径剥离、扩展名/语言白名单、上传成功、
+  重复判重、匿名对他人隐藏（本人/站务可见）、游客只读、缺 CSRF、超大文件、
+  下载内容与 `hits` 递增、不存在 404、作者自删免理由、他人删 403、
+  站务删需理由+审计、重复删除 400。
+- 四库矩阵 60 文件 556 测试通过（含大二进制回归）；前端 typecheck + build 通过。
+- ego-browser 验证：详情页出现字幕区（上限 2.00MB、扩展名提示）→ 上传 `test.chs.srt`
+  → 列表显示「简体中文测试 / 简体中文 / 下载 0」→ 点下载返回原文且 `no-store`、
+  `hits` 变 1 → 自己删除**不弹理由框**直接成功、列表回到空状态。
+  截图 `_screenshots/f4-subtitles.png`、`f4-subtitles-empty.png`（未做视觉复核）。
