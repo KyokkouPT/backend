@@ -192,6 +192,7 @@ function buildNav(options: {
                 { key: "staff-promo", href: "/staff/promo", label: "促销设置", icon: "sparkles" },
                 { key: "staff-hot", href: "/staff/hot", label: "热门设置", icon: "trophy" },
                 { key: "staff-tracker", href: "/staff/tracker", label: "Tracker 运营", icon: "activity" },
+                { key: "staff-speed-tiers", href: "/staff/speed-tiers", label: "速度档", icon: "gauge" },
                 { key: "staff-checkin", href: "/staff/checkin", label: "签到设置", icon: "calendar-check" },
                 { key: "staff-pages", href: "/staff/pages", label: "自定义页面", icon: "book-open" },
                 { key: "staff-medals", href: "/staff/medals", label: "勋章管理", icon: "award" },

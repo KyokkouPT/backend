@@ -674,6 +674,52 @@ export const updateTrackerPolicyBody = trackerPolicy.partial().extend({
 });
 export type UpdateTrackerPolicyBody = z.infer<typeof updateTrackerPolicyBody>;
 
+/* ============================ 速度档 ============================ */
+
+/**
+ * 上传/下载速度档：**用户自报，只用于展示与统计，不做限速**。
+ * Tracker 没有限速能力，别把它当带宽控制用。
+ */
+export const speedTier = z.object({
+  id: z.number().int(),
+  kind: z.enum(["upload", "download"]),
+  name: z.string(),
+  sort_order: z.number().int(),
+  enabled: z.boolean(),
+});
+export type SpeedTier = z.infer<typeof speedTier>;
+
+export const speedTiersResponse = z.object({ items: z.array(speedTier) });
+export type SpeedTiersResponse = z.infer<typeof speedTiersResponse>;
+
+export const createSpeedTierBody = z.object({
+  kind: z.enum(["upload", "download"]),
+  name: z.string().min(1).max(64),
+  sort_order: z.number().int().min(0).max(9999).default(100),
+  enabled: z.boolean().default(true),
+});
+export type CreateSpeedTierBody = z.infer<typeof createSpeedTierBody>;
+
+export const updateSpeedTierBody = createSpeedTierBody.partial();
+export type UpdateSpeedTierBody = z.infer<typeof updateSpeedTierBody>;
+
+/** 我的速度档（含可选项，便于前端一次性渲染下拉）。 */
+export const mySpeedResponse = z.object({
+  upload: speedTier.nullable(),
+  download: speedTier.nullable(),
+  options: z.object({
+    upload: z.array(speedTier),
+    download: z.array(speedTier),
+  }),
+});
+export type MySpeedResponse = z.infer<typeof mySpeedResponse>;
+
+export const updateMySpeedBody = z.object({
+  upload_speed_id: z.number().int().positive().nullable(),
+  download_speed_id: z.number().int().positive().nullable(),
+});
+export type UpdateMySpeedBody = z.infer<typeof updateMySpeedBody>;
+
 /* ============================ 客户端规则 ============================ */
 
 export const clientRule = z.object({
@@ -2203,6 +2249,9 @@ export const userProfile = z.object({
   custom_title: z.string().nullable(),
   /** 彩虹 ID：购买后用户名用渐变色显示（纯装饰）。 */
   rainbow_id: z.boolean(),
+  /** 自报带宽档位（未申报为 null）；仅展示，不代表实际限速。 */
+  upload_speed: z.string().nullable(),
+  download_speed: z.string().nullable(),
   published: z.array(torrentSummary),
 });
 export type UserProfile = z.infer<typeof userProfile>;

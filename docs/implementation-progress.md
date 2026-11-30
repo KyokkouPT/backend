@@ -1217,3 +1217,36 @@ docs/29 的 NexusPHP `agent_allowed_family` + `agent_allowed_exception` 是正�
 但**这个路由文件不存在**：走前端端口请求 `/announce/...` 直接 404。
 生产靠 Nginx 把 `/announce`、`/scrape` 直连后端，所以不影响线上；
 但本地不经 Nginx 时，Tracker 只能直连后端端口。已在文档记下，属于部署阶段该补的产物。
+
+## G2 · 速度档（schema 61）
+
+### 先说清楚它不是什么
+**不做限速。** BitTorrent 协议里 Tracker 只能记账，无法给客户端限速。
+核对 NexusPHP 源码也证实了：`app/Models/UploadSpeed.php` 的 `$fillable = ['name']`，
+表里只有名称一列 —— 它就是一个**用户自报的下拉选项**，用于展示与统计。
+
+所以按真实语义实现，不假装能限速，UI 上也写明这一点。
+
+### 实现
+- 迁移 `061_speed_tiers`：`speed_tiers`（`kind`=upload|download / `name` / `sort_order` / `enabled`），
+  并预置 11 个常见档位（≤1 Mbps … ≥1 Gbps / SeedBox）；`users.upload_speed_id`、`download_speed_id`。
+- `lib/speed-tiers.ts`：字典 CRUD + `setUserSpeed`（**上传档不能填进下载字段**）+ `getUserSpeed`。
+- 删档位时**先把引用它的用户字段置空**：不建外键就要自己维护一致性，
+  否则用户资料会指向不存在的档位。
+- 接口：
+  - `GET/PUT /me/speed`（登录 + CSRF）：读取选项与当前选择、保存申报；
+  - `GET/POST /staff/speed-tiers`、`PUT/DELETE /staff/speed-tiers/:id`（`staff.settings` + 审计）。
+- 前端：
+  - 站务新增页 `/staff/speed-tiers`（上传/下载两组列表 + 新增 + 停用 + 删除），导航「系统 → 速度档」；
+  - 用户「账号设置」新增「带宽档位」面板（两个下拉 + 保存）；
+  - 用户主页显示 `自报带宽：↑ … / ↓ …（用户自行申报，不代表实际限速）`。
+
+### 验收
+- `test/speed-tiers.test.ts` 8 项：预置档位存在、站务增删改 + 审计、普通用户 403、
+  保存后读回并在主页显示名称、上传/下载混用被拒、不存在的档位报错、null 表示清除、
+  **删档位把引用用户置空**、缺 CSRF 403。
+- 四库矩阵 64 文件 611 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：`/staff/speed-tiers` 两组档位都在；
+  `/me/settings` 选「10–50 Mbps / 50–100 Mbps」保存成功；
+  `/u/lightbringer` 显示「自报带宽：↑ 10–50 Mbps / ↓ 50–100 Mbps（用户自行申报，不代表实际限速）」。
+  截图 `_screenshots/g2-speed-tiers.png`。

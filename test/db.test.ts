@@ -88,6 +88,7 @@ describe("migrations", () => {
         { version: 58, name: "custom_pages" },
         { version: 59, name: "uploads" },
         { version: 60, name: "client_rules" },
+        { version: 61, name: "speed_tiers" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

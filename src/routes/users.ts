@@ -9,6 +9,7 @@ import {
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { classBriefOf, loadClassById } from "../lib/classes.js";
+import { getUserSpeed } from "../lib/speed-tiers.js";
 import { notFound } from "../lib/problem.js";
 import { loadSettings } from "../lib/settings.js";
 import { numberCount, ratioFor } from "../lib/serialize.js";
@@ -103,6 +104,9 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
       const classRow =
         user.class_id === null ? null : await loadClassById(db, Number(user.class_id));
 
+      // 自报带宽档位（未申报为 null）。
+      const speed = await getUserSpeed(db, Number(user.id));
+
       return userProfile.parse({
         name: user.username,
         role: user.role,
@@ -121,6 +125,8 @@ export function userRoutes(deps: { db: Db }): FastifyPluginAsync {
         published_visible: publishedVisible,
         custom_title: user.custom_title ?? null,
         rainbow_id: Number(user.rainbow_id ?? 0) === 1,
+        upload_speed: speed.upload?.name ?? null,
+        download_speed: speed.download?.name ?? null,
         published,
       });
     }

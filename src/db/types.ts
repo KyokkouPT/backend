@@ -161,6 +161,9 @@ export interface UsersTable {
   class_locked_until: number | null;
   custom_title: string | null;
   demote_due_at: number | null;
+  /** 用户自报的上传/下载带宽档位（纯展示，不做限速）。 */
+  upload_speed_id: number | null;
+  download_speed_id: number | null;
   /** 彩虹 ID：1 表示已购买，用户名用渐变色显示（纯装饰）。有库默认值 0。 */
   rainbow_id: Generated<number>;
 }
@@ -636,6 +639,16 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface SpeedTiersTable {
+  id: Generated<number>;
+  /** upload | download */
+  kind: string;
+  name: string;
+  sort_order: number;
+  enabled: number;
+  created_at: number;
+}
+
 export interface ClientRulesTable {
   id: Generated<number>;
   name: string;
@@ -953,6 +966,7 @@ export interface Database {
   custom_pages: CustomPagesTable;
   uploads: UploadsTable;
   client_rules: ClientRulesTable;
+  speed_tiers: SpeedTiersTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;
