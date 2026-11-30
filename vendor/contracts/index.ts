@@ -77,6 +77,8 @@ export const PERMISSIONS = {
   staffClasses: "staff.classes",
   staffAppeals: "staff.appeals",
   staffAnnouncement: "staff.announcement",
+  /** 自定义页面（Markdown + 自定义 slug）的增删改。 */
+  staffPages: "staff.pages",
   staffUserWarn: "staff.user_warn",
   staffInviteView: "staff.invite_view",
   staffIpView: "staff.ip_view",
@@ -984,6 +986,71 @@ export const torrentDetail = torrentSummary.extend({
   related: z.array(torrentSummary),
 });
 export type TorrentDetail = z.infer<typeof torrentDetail>;
+
+/* ============================ 自定义页面 ============================ */
+
+/**
+ * 页面 slug 规则：`/p/<slug>`。
+ *
+ * 只允许小写字母、数字与连字符，首尾不能是连字符，2–64 位。
+ * 因为页面挂在 `/p/` 前缀下，**不需要与站内路由抢路径**，也就不需要保留字黑名单。
+ */
+export const PAGE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/;
+
+/** 列表项（不含正文，避免导航/列表把整篇 Markdown 拉下来）。 */
+export const pageSummary = z.object({
+  slug: z.string(),
+  title: z.string(),
+  updated_at: z.number(),
+});
+export type PageSummary = z.infer<typeof pageSummary>;
+
+export const pagesResponse = z.object({ items: z.array(pageSummary) });
+export type PagesResponse = z.infer<typeof pagesResponse>;
+
+/** 单页正文。 */
+export const pageDetail = pageSummary.extend({
+  body: z.string(),
+});
+export type PageDetail = z.infer<typeof pageDetail>;
+
+/** 站务列表项：含草稿与状态字段。 */
+export const staffPageItem = z.object({
+  id: z.number().int(),
+  slug: z.string(),
+  title: z.string(),
+  body: z.string(),
+  published: z.boolean(),
+  show_in_nav: z.boolean(),
+  nav_order: z.number().int(),
+  /** 0 表示人人可见（含游客）。 */
+  min_class_rank: z.number().int(),
+  created_at: z.number(),
+  updated_at: z.number(),
+  updated_by_name: z.string().nullable(),
+});
+export type StaffPageItem = z.infer<typeof staffPageItem>;
+
+export const staffPagesResponse = z.object({
+  items: z.array(staffPageItem),
+  /** 可选的可见性门槛，来自等级表（rank 升序）。 */
+  ranks: z.array(z.object({ rank: z.number().int(), name: z.string(), slug: z.string() })),
+});
+export type StaffPagesResponse = z.infer<typeof staffPagesResponse>;
+
+export const createPageBody = z.object({
+  slug: z.string().min(2).max(64),
+  title: z.string().min(1).max(190),
+  body: z.string().min(1).max(200_000),
+  published: z.boolean().default(false),
+  show_in_nav: z.boolean().default(false),
+  nav_order: z.number().int().min(0).max(9999).default(100),
+  min_class_rank: z.number().int().min(0).max(10_000).default(0),
+});
+export type CreatePageBody = z.infer<typeof createPageBody>;
+
+export const updatePageBody = createPageBody.partial();
+export type UpdatePageBody = z.infer<typeof updatePageBody>;
 
 /* ============================ 字幕 ============================ */
 

@@ -82,6 +82,7 @@ export const STAFF_PERMISSIONS = [
   "staff.appeals",
   "staff.classes",
   "staff.announcement",
+  "staff.pages",
   "staff.user_warn",
   "staff.invite_view",
   "staff.ip_view",

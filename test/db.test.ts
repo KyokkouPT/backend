@@ -85,6 +85,7 @@ describe("migrations", () => {
         { version: 55, name: "backfill_request_vote" },
         { version: 56, name: "subtitles" },
         { version: 57, name: "torrent_blob_longblob" },
+        { version: 58, name: "custom_pages" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

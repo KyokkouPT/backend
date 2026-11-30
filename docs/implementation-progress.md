@@ -1028,3 +1028,49 @@ docs/29 §14.2 的 offers 机制是「先投票、够票才允许上传」，本
   → 列表显示「简体中文测试 / 简体中文 / 下载 0」→ 点下载返回原文且 `no-store`、
   `hits` 变 1 → 自己删除**不弹理由框**直接成功、列表回到空状态。
   截图 `_screenshots/f4-subtitles.png`、`f4-subtitles-empty.png`（未做视觉复核）。
+
+## F5 · 自定义 Markdown 页面（schema 58）
+
+### 需求
+站务需要能自己加静态页（玩法说明、FAQ、捐赠说明），用 Markdown 写，slug 自定。
+
+### 设计
+- 表 `custom_pages`：`slug`（唯一）/ `title` / `body`（Markdown 原文）/
+  `published` / `show_in_nav` / `nav_order` / `min_class_rank` / 作者与更新者 / 时间戳。
+- **页面统一挂在 `/p/<slug>` 下**，因此不需要保留字黑名单 ——
+  不会和 `/browse`、`/t/:id`、`/u/:name` 抢路径。
+  如果哪天改成顶层 `/<slug>`，才需要反过来维护一份"不能用的 slug"清单。
+- slug 规则：`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$`（2–64 位，首尾不能是连字符），
+  入库前统一小写；冲突返回 409 `page_slug_taken`。
+- 可见性两道闸：
+  - `published = 0` 是草稿，只有 `staff.pages` 能看到；
+  - `min_class_rank`：0 = 连游客都能看；>0 要求登录且等级 **rank** 足够
+    （用 rank 而不是 class id：等级表可重建，rank 才是稳定语义）。
+- **不可见一律 404**，不是 403：403 会泄露"这里有个草稿"。
+- 导航：只有「已发布 + 勾了进导航 + 当前视角可见」才出现在 bootstrap 的 `nav`
+  里（单独一组「页面」，按 `nav_order` 排序）；草稿即便勾了开关也不会进。
+- Markdown 渲染复用既有 `Markdown` 组件（同时兼容 BBCode、默认不渲染原始 HTML），
+  不引入第二套渲染器。
+- 权限新增 `staff.pages`，并在迁移里回填给已有 `staff.settings` 的等级
+  （老库 `permissions_json` 是历史快照，只改默认值不会生效 —— 这已经是第三次踩到，
+  统一约定：**新增权限点必须写回填迁移**）。
+- 接口：`GET /pages`、`GET /pages/:slug`、`GET|POST /staff/pages`、
+  `PUT|DELETE /staff/pages/:id`；写操作带 CSRF，create/update/delete 都写审计
+  （`page.create` / `page.update` / `page.delete`）。
+
+### 验收
+- `test/custom-pages.test.ts` 15 项：slug 正规化与非法值拒绝、创建时规范化、
+  slug 重复 409、游客可读已发布页、草稿对普通用户 404（站务管理列表可见）、
+  `min_class_rank` 挡游客与低等级、`isPageVisible` 纯函数边界、列表只返回可见并按序、
+  bootstrap 导航只含「已发布 + 进导航」、局部更新保留未提供字段、改 slug 校验唯一、
+  三动作写审计且删除后行消失、普通用户 403 / 缺 CSRF 403、空正文 400。
+- 四库矩阵 61 文件 571 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：`/staff/pages` 新建「发种教程」（slug `upload-guide`、排序 7、
+  勾发布与进导航）→ 列表出现 → 访问 `/p/upload-guide` 标题/二级标题/列表均正常渲染 →
+  站内导航出现「导航测试」「发种教程」两条（按 nav_order 5、7 排序）→
+  切普通用户访问草稿页：API 404、页面显示未找到。
+  截图 `_screenshots/f5-staff-pages.png`、`f5-custom-page.png`（未做视觉复核）。
+
+### 踩坑
+- 浏览器脚本里「长正文 + 立刻点创建」会拿到 400：输入框的 React 状态还没跟上就提交了。
+  脚本里每次 setValue 后固定等 400–600ms，问题消失（是脚本时序问题，不是功能问题）。

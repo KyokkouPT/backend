@@ -24,6 +24,7 @@ import { APP_VERSION } from "../version.js";
 import type { Db } from "../db/db.js";
 import { unreadNotificationCount } from "../lib/notifications.js";
 import { unreadPmCount } from "../lib/pm.js";
+import { navPages } from "../lib/custom-pages.js";
 import { loadSettings } from "../lib/settings.js";
 import { numberCount, toTorrentSummary, toUserSummary, type TorrentJoinRow } from "../lib/serialize.js";
 
@@ -69,7 +70,12 @@ function toSiteIdentity(settings: Settings, version: string): SiteIdentity {
  * 导航由后端按“已实现页面”生成，避免前端出现死链。
  * 图标是字符串 key，前端映射到 lucide 组件。
  */
-function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): SiteNav {
+function buildNav(options: {
+  loggedIn: boolean;
+  staffPermissions: string[];
+  /** 站务自定义的内容页（已按可见性过滤）。 */
+  pages: { slug: string; title: string }[];
+}): SiteNav {
   const groups: NavGroup[] = [
     {
       items: [
@@ -81,6 +87,18 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
       ],
     },
   ];
+
+  if (options.pages.length > 0) {
+    groups.push({
+      label: "页面",
+      items: options.pages.map((page) => ({
+        key: `page-${page.slug}`,
+        href: `/p/${page.slug}`,
+        label: page.title,
+        icon: "book-open",
+      })),
+    });
+  }
 
   if (options.loggedIn) {
     groups.push({
@@ -175,6 +193,7 @@ function buildNav(options: { loggedIn: boolean; staffPermissions: string[] }): S
                 { key: "staff-hot", href: "/staff/hot", label: "热门设置", icon: "trophy" },
                 { key: "staff-tracker", href: "/staff/tracker", label: "Tracker 运营", icon: "activity" },
                 { key: "staff-checkin", href: "/staff/checkin", label: "签到设置", icon: "calendar-check" },
+                { key: "staff-pages", href: "/staff/pages", label: "自定义页面", icon: "book-open" },
                 { key: "staff-medals", href: "/staff/medals", label: "勋章管理", icon: "award" },
                 { key: "staff-donations", href: "/staff/donations", label: "捐赠管理", icon: "heart" },
                 { key: "staff-sections", href: "/staff/sections", label: "分区", icon: "layers" },
@@ -551,10 +570,15 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
     app.get(`${API_PREFIX}/bootstrap`, async (request) => {
       const auth = request.auth;
       const permissions = auth ? auth.permissions : [];
-      const [settings, sections, counts] = await Promise.all([
+      const viewer = {
+        loggedIn: auth !== null,
+        classRank: auth?.class ? Number(auth.class.rank) : null,
+      };
+      const [settings, sections, counts, navItems] = await Promise.all([
         loadSettings(db),
         loadSections(db),
         loadCounts(db, auth ? Number(auth.user.id) : null),
+        navPages(db, viewer),
       ]);
 
       return bootstrap.parse({
@@ -562,6 +586,7 @@ export function siteRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
         nav: buildNav({
           loggedIn: Boolean(auth),
           staffPermissions: permissions,
+          pages: navItems,
         }),
         sections,
         permissions,

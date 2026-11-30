@@ -636,6 +636,24 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface CustomPagesTable {
+  id: Generated<number>;
+  /** URL slug（`/p/<slug>`），全站唯一。 */
+  slug: string;
+  title: string;
+  /** Markdown 原文。 */
+  body: string;
+  published: number;
+  show_in_nav: number;
+  nav_order: number;
+  /** 0 = 所有人可见；否则要求登录且等级 rank >= 该值。 */
+  min_class_rank: number;
+  author_id: number | null;
+  updated_by: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface RequestVotesTable {
   id: Generated<number>;
   request_id: number;
@@ -905,6 +923,7 @@ export interface Database {
   requests: RequestsTable;
   request_votes: RequestVotesTable;
   subtitles: SubtitlesTable;
+  custom_pages: CustomPagesTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;
