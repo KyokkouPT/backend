@@ -12,6 +12,7 @@ import { loadPromoPolicy } from "../lib/promo-policy.js";
 import { effectivePromoFor } from "../lib/promo.js";
 import { loadTrackerPolicy } from "../tracker/policy.js";
 import { identifyClient } from "../tracker/client-id.js";
+import { evaluateClient } from "../lib/client-rules.js";
 
 function failure(reason: string): Buffer {
   return encodeBencode({ "failure reason": reason });
@@ -52,6 +53,27 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         .executeTakeFirst();
       if (!user || user.status !== "active") return reply.send(failure("invalid passkey"));
 
+      const peerIdHexEarly = peerIdBuffer.toString("hex");
+      const identity = identifyClient(peerIdHexEarly);
+
+      // 促销/运营策略每次 announce 读一次：改动需要立即生效，不做进程内缓存。
+      const [{ policy: promoPolicy }, { policy: trackerPolicy }] = await Promise.all([
+        loadPromoPolicy(db),
+        loadTrackerPolicy(db),
+      ]);
+
+      // 客户端准入放在最前面：被拒绝的客户端不该产生任何副作用（建 peer、记日志、算流量）。
+      if (trackerPolicy.client_mode !== "off") {
+        const verdict = await evaluateClient(db, {
+          family: identity.family,
+          name: identity.name,
+          mode: trackerPolicy.client_mode,
+        });
+        if (!verdict.allowed) {
+          return reply.send(failure(verdict.reason ?? "client not allowed"));
+        }
+      }
+
       const infoHashHex = infoHashBuffer.toString("hex");
       const torrent = await db
         .selectFrom("torrents")
@@ -61,12 +83,6 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
         .where("deleted_at", "is", null)
         .executeTakeFirst();
       if (!torrent) return reply.send(failure("torrent not found or not approved"));
-
-      // 促销策略每次 announce 读一次：策略改动需要立即生效，不做进程内缓存。
-      const [{ policy: promoPolicy }, { policy: trackerPolicy }] = await Promise.all([
-        loadPromoPolicy(db),
-        loadTrackerPolicy(db),
-      ]);
 
       const port = asInt(bufferToAscii(query.get("port")?.[0]));
       if (port <= 0 || port > 65535) return reply.send(failure("invalid port"));
@@ -79,7 +95,7 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
 
       const requestedIp = bufferToAscii(query.get("ip")?.[0]);
       const ip = requestedIp && isIP(requestedIp) !== 0 ? requestedIp : normalizeIp(request.ip);
-      const peerIdHex = peerIdBuffer.toString("hex");
+      const peerIdHex = peerIdHexEarly;
       const now = Date.now();
 
       if (event === "stopped") {
@@ -109,7 +125,7 @@ export function trackerRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
             uploaded,
             downloaded,
             left_bytes: left,
-            client_name: identifyClient(peerIdHex).name,
+            client_name: identity.name,
             created_at: now,
           })
           .execute();

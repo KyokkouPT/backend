@@ -636,6 +636,19 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface ClientRulesTable {
+  id: Generated<number>;
+  name: string;
+  /** 对 identifyClient 的家族键与展示名匹配的正则。 */
+  pattern: string;
+  action: "allow" | "deny";
+  priority: number;
+  enabled: number;
+  comment: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface UploadsTable {
   id: Generated<number>;
   user_id: number;
@@ -939,6 +952,7 @@ export interface Database {
   subtitles: SubtitlesTable;
   custom_pages: CustomPagesTable;
   uploads: UploadsTable;
+  client_rules: ClientRulesTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

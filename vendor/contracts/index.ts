@@ -643,6 +643,13 @@ export type UpdateMedalPolicyBody = z.infer<typeof updateMedalPolicyBody>;
 /* ============================ Tracker 运营 ============================ */
 
 export const trackerPolicy = z.object({
+  /**
+   * 客户端准入模式：
+   * - `off`：不检查（默认）
+   * - `blacklist`：命中 deny 规则拒绝，其余放行
+   * - `whitelist`：只有命中 allow 规则才放行
+   */
+  client_mode: z.enum(["off", "blacklist", "whitelist"]),
   /** announce 采样日志；默认关闭（热路径写库开销大）。 */
   announce_log_enabled: z.boolean(),
   announce_log_retention_days: z.number().int().min(1).max(90),
@@ -666,6 +673,41 @@ export const updateTrackerPolicyBody = trackerPolicy.partial().extend({
   revision: z.number().int(),
 });
 export type UpdateTrackerPolicyBody = z.infer<typeof updateTrackerPolicyBody>;
+
+/* ============================ 客户端规则 ============================ */
+
+export const clientRule = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  /** 对客户端家族键与展示名匹配的正则（不区分大小写）。 */
+  pattern: z.string(),
+  action: z.enum(["allow", "deny"]),
+  /** 越小越先匹配；第一条命中的生效。 */
+  priority: z.number().int(),
+  enabled: z.boolean(),
+  comment: z.string().nullable(),
+});
+export type ClientRule = z.infer<typeof clientRule>;
+
+export const clientRulesResponse = z.object({
+  items: z.array(clientRule),
+  /** 当前模式，便于前端说明"现在到底在拦什么"。 */
+  mode: z.enum(["off", "blacklist", "whitelist"]),
+});
+export type ClientRulesResponse = z.infer<typeof clientRulesResponse>;
+
+export const createClientRuleBody = z.object({
+  name: z.string().min(1).max(120),
+  pattern: z.string().min(1).max(200),
+  action: z.enum(["allow", "deny"]).default("deny"),
+  priority: z.number().int().min(0).max(99999).default(100),
+  enabled: z.boolean().default(true),
+  comment: z.string().max(200).nullable().default(null),
+});
+export type CreateClientRuleBody = z.infer<typeof createClientRuleBody>;
+
+export const updateClientRuleBody = createClientRuleBody.partial();
+export type UpdateClientRuleBody = z.infer<typeof updateClientRuleBody>;
 
 export const trackerUrlItem = z.object({
   id: z.number().int(),

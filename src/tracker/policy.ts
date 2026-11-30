@@ -8,6 +8,8 @@ import type { Db } from "../db/db.js";
  */
 
 export type TrackerPolicy = {
+  /** 客户端准入模式：off 不检查 / blacklist 命中拒绝 / whitelist 只放行命中。 */
+  client_mode: "off" | "blacklist" | "whitelist";
   announce_log_enabled: boolean;
   announce_log_retention_days: number;
   dead_torrent_enabled: boolean;
@@ -17,6 +19,7 @@ export type TrackerPolicy = {
 };
 
 export const DEFAULT_TRACKER_POLICY: TrackerPolicy = {
+  client_mode: "off",
   announce_log_enabled: false,
   announce_log_retention_days: 7,
   dead_torrent_enabled: false,
@@ -42,6 +45,10 @@ function parsePolicy(json: string): TrackerPolicy {
   };
 
   return {
+    client_mode:
+      record.client_mode === "blacklist" || record.client_mode === "whitelist"
+        ? record.client_mode
+        : "off",
     announce_log_enabled: record.announce_log_enabled === true,
     announce_log_retention_days: num(record.announce_log_retention_days, 7, 1, 90),
     dead_torrent_enabled: record.dead_torrent_enabled === true,

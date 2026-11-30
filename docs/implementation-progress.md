@@ -1174,3 +1174,46 @@ F6 只有「全局开关 + 单张上限 + 必须登录」三层。一旦开放�
 - 单用户单日「字节」上限（现在只有张数 + 总容量），
   理论上可以一天传满整个总容量；因为总容量本身就是硬上限，暂时够用。
 - 失效图片的自动清理（删除文章后图片仍占空间）。要做得先有引用统计，属于后续优化。
+
+## G1 · 客户端黑白名单（schema 60）
+
+### 缺口
+`identifyClient` 早就能认客户端家族（D3c），但认出来只用于统计，
+**不能拦**：迅雷这类只下载不上传的客户端照样能连 Tracker。
+docs/29 的 NexusPHP `agent_allowed_family` + `agent_allowed_exception` 是正则 + 版本阈值模型，
+运营基本配不对。
+
+### 做法：保留意图，简化形式
+- 表 `client_rules`：`name` / `pattern`（正则）/ `action`（allow|deny）/ `priority` / `enabled` / `comment`。
+- 匹配对象是 `identifyClient` 的**家族键**（`xunlei`）与**展示名**（`Xunlei 0.0.1`），任一命中即算。
+  不搞 peer_id 正则 + 匹配组数 + 版本起点那套。
+- 三种模式（存在 `tracker_settings.policy_json.client_mode`，与其它 tracker 策略同一 revision 链路）：
+  | 模式 | 行为 |
+  | --- | --- |
+  | `off`（默认） | 不检查，升级后现有客户端行为不变 |
+  | `blacklist` | 命中 deny 就拒，其余放行 |
+  | `whitelist` | 只有命中 allow 才放行 |
+- 规则按 `priority` 升序，**第一条命中的生效**：想把某客户端从黑名单里放出来，
+  加一条更高优先级的 allow 就行，不用改别的规则。
+- 判定放在 announce 的**最前面**（早于建 peer / 写日志 / 算流量）：
+  被拒的客户端不该留下任何副作用。
+- 5 秒进程内缓存（announce 是热路径），但站务增删改后**主动清缓存**，
+  所以"改完立刻生效"，不靠过期。
+
+### 验收
+- `test/client-rules.test.ts` 15 项：off 不看规则、blacklist 命中才拒、whitelist 只放行命中、
+  priority 第一条生效（allow 盖过 deny）、停用规则不参与、announce 被拒且不写 peer、
+  未被拒照常 announce、off 模式不拦、**改规则后立刻生效**（不依赖缓存过期）、
+  列表返回模式、非法正则 400 且不入库、更新/删除、普通用户 403 / 缺 CSRF 403、
+  `isValidPattern`、`identifyClient` 家族识别。
+- 四库矩阵 63 文件 603 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：`/staff/tracker` 出现「客户端黑白名单」面板 → 添加「禁迅雷 / xunlei / 拒绝 / 优先级 10」
+  → 列表出现 → 填 `([unclosed` 得到「正则无法编译」提示 → 把模式切成 blacklist 并保存成功。
+- 直连后端验证真实 announce：`-XL0012-` 返回 `d14:failure reason32:client not allowed: Xunlei 0.0.1e`，
+  `-qB4650-` 正常返回 peer 列表。截图 `_screenshots/g1-client-rules.png`。
+
+### 发现一个既有缺口（未在本轮修）
+`next.config.ts` 的注释说 announce/scrape 由 `app/announce/[[...passkey]]/route.ts` 手动反代，
+但**这个路由文件不存在**：走前端端口请求 `/announce/...` 直接 404。
+生产靠 Nginx 把 `/announce`、`/scrape` 直连后端，所以不影响线上；
+但本地不经 Nginx 时，Tracker 只能直连后端端口。已在文档记下，属于部署阶段该补的产物。

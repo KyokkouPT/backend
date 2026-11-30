@@ -3,14 +3,21 @@ import {
   API_PREFIX,
   PERMISSIONS,
   announceLogsResponse,
+  clientRulesResponse,
   clientStatsResponse,
+  createClientRuleBody,
   createTrackerUrlBody,
   trackerPolicyResponse,
   trackerUrlsResponse,
+  updateClientRuleBody,
   updateTrackerPolicyBody,
   updateTrackerUrlBody,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
+import {
+  clearClientRuleCache,
+  isValidPattern,
+} from "../lib/client-rules.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { badRequest, conflict, HttpProblem, notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
@@ -52,6 +59,104 @@ export function trackerOpsRoutes(deps: { db: Db }): FastifyPluginAsync {
     }
 
     /* ---------------- 策略 ---------------- */
+
+    /* ---------------- 客户端黑白名单 ---------------- */
+
+    app.get(`${API_PREFIX}/staff/client-rules`, async (request) => {
+      requireSettings(request);
+      const [{ policy }, rows] = await Promise.all([
+        loadTrackerPolicy(db),
+        db
+          .selectFrom("client_rules")
+          .selectAll()
+          .orderBy("priority", "asc")
+          .orderBy("id", "asc")
+          .execute(),
+      ]);
+
+      return clientRulesResponse.parse({
+        mode: policy.client_mode,
+        items: rows.map((row) => ({
+          id: Number(row.id),
+          name: row.name,
+          pattern: row.pattern,
+          action: row.action === "allow" ? "allow" : "deny",
+          priority: Number(row.priority),
+          enabled: Number(row.enabled) === 1,
+          comment: row.comment ?? null,
+        })),
+      });
+    });
+
+    app.post(`${API_PREFIX}/staff/client-rules`, async (request, reply) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const body = parseOrThrow(createClientRuleBody, request.body ?? {});
+
+      if (!isValidPattern(body.pattern)) {
+        throw badRequest("invalid_pattern", "正则无法编译，请检查写法（例如 qbittorrent|deluge）");
+      }
+
+      const now = Date.now();
+      const inserted = await db
+        .insertInto("client_rules")
+        .values({
+          name: body.name.trim(),
+          pattern: body.pattern.trim(),
+          action: body.action,
+          priority: body.priority,
+          enabled: body.enabled ? 1 : 0,
+          comment: body.comment,
+          created_at: now,
+          updated_at: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      clearClientRuleCache();
+      return reply.status(201).send({ ok: true, id: Number(inserted.id) });
+    });
+
+    app.put(`${API_PREFIX}/staff/client-rules/:id`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("rule_not_found", "规则不存在");
+
+      const body = parseOrThrow(updateClientRuleBody, request.body ?? {});
+      if (body.pattern !== undefined && !isValidPattern(body.pattern)) {
+        throw badRequest("invalid_pattern", "正则无法编译，请检查写法");
+      }
+
+      const values: Record<string, unknown> = { updated_at: Date.now() };
+      if (body.name !== undefined) values.name = body.name.trim();
+      if (body.pattern !== undefined) values.pattern = body.pattern.trim();
+      if (body.action !== undefined) values.action = body.action;
+      if (body.priority !== undefined) values.priority = body.priority;
+      if (body.enabled !== undefined) values.enabled = body.enabled ? 1 : 0;
+      if (body.comment !== undefined) values.comment = body.comment;
+
+      const updated = await db
+        .updateTable("client_rules")
+        .set(values)
+        .where("id", "=", id)
+        .executeTakeFirst();
+      if (Number(updated.numUpdatedRows ?? 0) === 0) throw notFound("rule_not_found", "规则不存在");
+
+      clearClientRuleCache();
+      return { ok: true };
+    });
+
+    app.delete(`${API_PREFIX}/staff/client-rules/:id`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("rule_not_found", "规则不存在");
+
+      await db.deleteFrom("client_rules").where("id", "=", id).execute();
+      clearClientRuleCache();
+      return { ok: true };
+    });
 
     app.get(`${API_PREFIX}/staff/tracker-policy`, async (request) => {
       requireSettings(request);

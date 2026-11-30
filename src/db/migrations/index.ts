@@ -58,6 +58,7 @@ import { migration056 } from "./056_subtitles.js";
 import { migration057 } from "./057_torrent_blob_longblob.js";
 import { migration058 } from "./058_custom_pages.js";
 import { migration059 } from "./059_uploads.js";
+import { migration060 } from "./060_client_rules.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -120,6 +121,7 @@ export const migrations: Migration[] = [
   migration057,
   migration058,
   migration059,
+  migration060,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(
