@@ -639,6 +639,20 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface ClaimsTable {
+  id: Generated<number>;
+  user_id: number;
+  torrent_id: number;
+  /** active | reached | unreached | given_up | removed */
+  status: string;
+  /** 认领当时的基线（用户 seedtime / snatch uploaded）。 */
+  seed_time_begin: number;
+  uploaded_begin: number;
+  expires_at: number;
+  resolved_at: number | null;
+  created_at: number;
+}
+
 export interface SpeedTiersTable {
   id: Generated<number>;
   /** upload | download */
@@ -967,6 +981,7 @@ export interface Database {
   uploads: UploadsTable;
   client_rules: ClientRulesTable;
   speed_tiers: SpeedTiersTable;
+  claims: ClaimsTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

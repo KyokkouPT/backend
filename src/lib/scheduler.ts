@@ -13,6 +13,7 @@ import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
 import { expireRequestVotes } from "./request-votes.js";
+import { settleClaims } from "./claims.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -183,6 +184,9 @@ async function runJob(job: JobState): Promise<void> {
         minVotes: requestSettings.economy.request_min_votes,
       });
       if (votes.approved > 0 || votes.rejected > 0) logger?.info(votes, "request votes settled");
+      // 认领到期结算：达标记 reached，未达标按策略扣魔力。
+      const claims = await settleClaims(db, { policy: requestSettings.claims });
+      if (claims.reached > 0 || claims.unreached > 0) logger?.info(claims, "claims settled");
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

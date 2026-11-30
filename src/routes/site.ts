@@ -112,6 +112,7 @@ function buildNav(options: {
         { key: "me-friends", href: "/me/friends", label: "好友", icon: "users" },
         { key: "me-pm", href: "/me/pm", label: "私信", icon: "mail" },
         { key: "me-hnr", href: "/me/hnr", label: "H&R", icon: "alert-triangle" },
+        { key: "me-claims", href: "/me/claims", label: "认领", icon: "check-circle" },
         { key: "me-invite", href: "/me/invite", label: "邀请", icon: "users" },
         { key: "assessments", href: "/assessments", label: "考核任务", icon: "clipboard-check" },
         { key: "upload", href: "/upload", label: "发布", icon: "upload" },

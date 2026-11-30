@@ -46,6 +46,7 @@ function userMetrics(user: UserBatchRow, isDonor: boolean, now: number): Formula
     // 由调用方批量填充（要额外两次聚合查询，不能放在单用户构造里）。
     haremCount: 0,
     haremSeeding: 0,
+    claimCount: 0,
   };
 }
 
@@ -61,7 +62,7 @@ export async function loadBonusContexts(
   const output = new Map<number, BonusUserContext>();
   if (userIds.length === 0) return output;
 
-  const [users, torrentRows, overrideRows, classRows, haremRows, haremSeedingRows] = await Promise.all([
+  const [users, torrentRows, overrideRows, classRows, haremRows, haremSeedingRows, claimRows] = await Promise.all([
     db
       .selectFrom("users")
       .select([
@@ -119,7 +120,17 @@ export async function loadBonusContexts(
       .where("sn.status", "=", "seeding")
       .groupBy("u.invited_by")
       .execute(),
+    // 认领中的任务数：把倍率交给公式，不在这里硬编码。
+    db
+      .selectFrom("claims")
+      .select(["user_id", (eb) => eb.fn.countAll<number>().as("count")])
+      .where("user_id", "in", userIds)
+      .where("status", "=", "active")
+      .groupBy("user_id")
+      .execute(),
   ]);
+
+  const claimCountBy = new Map(claimRows.map((row) => [Number(row.user_id), Number(row.count)]));
 
   const haremCountBy = new Map(
     haremRows
@@ -174,6 +185,7 @@ export async function loadBonusContexts(
     metrics.avgSizeGb = userTorrents.length > 0 ? metrics.totalGb / userTorrents.length : 0;
     metrics.haremCount = haremCountBy.get(id) ?? 0;
     metrics.haremSeeding = haremSeedingBy.get(id) ?? 0;
+    metrics.claimCount = claimCountBy.get(id) ?? 0;
     output.set(id, {
       id,
       username: user.username,

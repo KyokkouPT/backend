@@ -167,6 +167,29 @@ export const uploadsSettings = z.object({
   total_bytes_per_user: z.number().int().min(0).default(100 * 1024 * 1024),
 });
 
+/**
+ * 种子认领（保种任务）。
+ *
+ * 默认**关闭**：它会扣魔力、产生处罚，属于运营策略，不能在升级时悄悄生效。
+ */
+export const claimsSettings = z.object({
+  enabled: z.boolean().default(false),
+  /** 认领有效期（天）。 */
+  ttl_days: z.number().int().min(1).max(365).default(30),
+  /** 每人同时进行中的认领上限。 */
+  max_per_user: z.number().int().min(1).max(10000).default(10),
+  /** 每颗种子最多被多少人认领。 */
+  max_per_torrent: z.number().int().min(1).max(10000).default(1000),
+  /** 达标做种小时数。 */
+  standard_seed_hours: z.number().int().min(1).max(8760).default(300),
+  /** 达标上传量 = 该倍数 × 种子体积。 */
+  standard_uploaded_times: z.number().min(0).max(100).default(2),
+  /** 主动放弃扣多少魔力。 */
+  give_up_deduct: z.number().int().min(0).max(1_000_000).default(400),
+  /** 到期未达标扣多少魔力。 */
+  unreached_deduct: z.number().int().min(0).max(1_000_000).default(600),
+});
+
 export const settingsSchema = z.object({
   site: siteSettings,
   registration: registrationSettings,
@@ -180,6 +203,16 @@ export const settingsSchema = z.object({
   bonus: bonusSettings,
   seed_points: seedPointsSettings,
   shop: shopSettings,
+  claims: claimsSettings.default({
+    enabled: false,
+    ttl_days: 30,
+    max_per_user: 10,
+    max_per_torrent: 1000,
+    standard_seed_hours: 300,
+    standard_uploaded_times: 2,
+    give_up_deduct: 400,
+    unreached_deduct: 600,
+  }),
   uploads: uploadsSettings.default({
     images_enabled: true,
     max_image_bytes: 2 * 1024 * 1024,
@@ -240,6 +273,16 @@ export const DEFAULT_SETTINGS: Settings = {
     peer_ttl: 3600,
     max_peers: 200,
     allow_ipv6: true,
+  },
+  claims: {
+    enabled: false,
+    ttl_days: 30,
+    max_per_user: 10,
+    max_per_torrent: 1000,
+    standard_seed_hours: 300,
+    standard_uploaded_times: 2,
+    give_up_deduct: 400,
+    unreached_deduct: 600,
   },
   uploads: {
     images_enabled: true,

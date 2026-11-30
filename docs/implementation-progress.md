@@ -1250,3 +1250,49 @@ docs/29 的 NexusPHP `agent_allowed_family` + `agent_allowed_exception` 是正�
   `/me/settings` 选「10–50 Mbps / 50–100 Mbps」保存成功；
   `/u/lightbringer` 显示「自报带宽：↑ 10–50 Mbps / ↓ 50–100 Mbps（用户自行申报，不代表实际限速）」。
   截图 `_screenshots/g2-speed-tiers.png`。
+
+## G3 · 种子认领（保种任务，schema 62）
+
+### 语义
+对**当前无人做种**的种子发起认领，承诺在有效期内达到两条标准之一：
+做种满 `standard_seed_hours` 小时，**或**上传满 `standard_uploaded_times × 种子体积`。
+
+| 结果 | 处理 |
+| --- | --- |
+| 达标 | `reached`，不扣费 |
+| 主动放弃（未达标） | `given_up`，扣 `give_up_deduct`（默认 400） |
+| 到期未达标 | `unreached`，扣 `unreached_deduct`（默认 600） |
+
+放弃比到期便宜是**刻意**的：拖着不处理更贵，任务能尽快被别人接手。
+
+### 实现要点
+- 表 `claims`：基线（`seed_time_begin` / `uploaded_begin`）+ `expires_at` + `status`。
+- **进度用基线差值算**（`user.seedtime - begin`、`snatch.uploaded - begin`），
+  不在 announce 里累加 —— 差值天然幂等：重复结算、进程重启、多次 announce 都不会重复计数。
+- 扣费走 `bonus_ledger`（`kind = claim_deduct`），和购买/悬赏同一口径，用户查流水能看到。
+- **余额不足扣到 0，不产生负魔力**：负余额会让后续所有扣费都要加特判。
+- 结算条件更新带 `status = 'active'`，重复跑不会二次扣费。
+- 配置组 `claims`（默认 **关闭**）：有效期/人数上限/达标线/两种扣费额度。
+- 认领加成**不硬编码倍率**：把 `claim_count` 暴露成公式变量，
+  站长自己写 `result = result * (1 + 0.2 * claim_count)`（与 harem_count 同一思路）。
+- 接口：`GET /torrents/:id/claim`（详情页状态）、`POST /torrents/:id/claim`、
+  `GET /me/claims`、`DELETE /me/claims/:id`（放弃）、`POST /staff/claims/settle`（手动结算）。
+- 定时：挂在每 5 分钟的过期任务里，与促销过期、求种投票、勋章过期同一批。
+
+### 验收
+- `test/claims.test.ts` 16 项：无人做种才可认领、有人做种拒绝、重复认领 409、关闭时 403、
+  每人上限、做种时长按基线差值达标、上传量按倍数达标、
+  到期未达标扣费且**幂等**（跑两次不二次扣）、余额不足扣到 0、
+  放弃扣 400、已达标放弃不扣并记 reached、不能放弃他人认领、
+  详情页状态、列表进度、接口全流程、缺 CSRF 403。
+- 四库矩阵 65 文件 627 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：关闭时详情页**无**认领面板 → 站点设置开启并保存 →
+  详情页出现「认领补种」→ 点击后显示「已认领 · 到期 2026/12/31」→
+  我的认领页显示「进行中 / 0h / 300h 00m (0%) / 0 B / 51.20 MB (0%)」→
+  放弃后提示「已放弃，扣除 400 魔力值」，余额 5000 → 4600，
+  数据库 `claims.status = given_up`、账本 `claim_deduct -400`。
+  截图 `_screenshots/g3-claims.png`、`g3-claims-given-up.png`。
+
+### 浏览器验收时修掉的 bug
+认领关闭时，种子详情页仍会渲染一个**空面板**（按钮组件内部返回 null，外层没判断）。
+改成只有 `claimState.enabled` 为真才渲染面板。

@@ -107,6 +107,7 @@ export async function runBonusSettlement(
         userId: 0,
         haremCount: 0,
         haremSeeding: 0,
+        claimCount: 0,
       },
       torrents: [],
     });
@@ -261,6 +262,7 @@ export async function runSeedPointsSettlement(
         userId: 0,
         haremCount: 0,
         haremSeeding: 0,
+        claimCount: 0,
       },
       torrents: [],
     });

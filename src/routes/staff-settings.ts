@@ -99,6 +99,7 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           password_reset: settings.password_reset,
           tracker: settings.tracker,
           uploads: settings.uploads,
+          claims: settings.claims,
         },
       });
     });
@@ -116,9 +117,10 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
         password_reset: { ...current.password_reset, ...(body.password_reset ?? {}) },
         tracker: { ...current.tracker, ...(body.tracker ?? {}) },
         uploads: { ...current.uploads, ...(body.uploads ?? {}) },
+        claims: { ...current.claims, ...(body.claims ?? {}) },
       });
 
-      for (const key of ["site", "registration", "password_reset", "tracker", "uploads"] as const) {
+      for (const key of ["site", "registration", "password_reset", "tracker", "uploads", "claims"] as const) {
         if (body[key] !== undefined) await saveSetting(db, key, merged[key]);
       }
 
@@ -142,6 +144,7 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           password_reset: merged.password_reset,
           tracker: merged.tracker,
           uploads: merged.uploads,
+          claims: merged.claims,
         },
       });
     });

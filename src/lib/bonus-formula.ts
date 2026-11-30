@@ -33,6 +33,8 @@ export type FormulaUserMetrics = {
   haremCount: number;
   /** 其中当前有在保种的用户数（真正产生「后宫加成」的那部分）。 */
   haremSeeding: number;
+  /** 进行中的种子认领数（认领加成可由站长在公式里乘）。 */
+  claimCount: number;
 };
 
 export type FormulaContext = {
@@ -105,6 +107,7 @@ const USER_METRICS = new Set([
   "user_id",
   "harem_count",
   "harem_seeding",
+  "claim_count",
 ]);
 
 const TORRENT_METRICS = new Set([
@@ -602,6 +605,7 @@ function emptyScope(): EvalScope {
       userId: 0,
       haremCount: 0,
       haremSeeding: 0,
+      claimCount: 0,
     },
   };
 }
@@ -669,6 +673,8 @@ function evalUser(metric: string, user: FormulaUserMetrics): number {
       return user.haremCount;
     case "harem_seeding":
       return user.haremSeeding;
+    case "claim_count":
+      return user.claimCount;
     default:
       return 0;
   }
@@ -902,6 +908,7 @@ export function sampleFormula(source: string): FormulaEvaluation {
       userId: 0,
       haremCount: 0,
       haremSeeding: 0,
+      claimCount: 0,
     },
     torrents,
   });

@@ -12,6 +12,7 @@ function context(overrides: {
   seeders?: number;
   haremCount?: number;
   haremSeeding?: number;
+  claimCount?: number;
   torrents?: { id: number; sizeBytes: number; ageWeeks: number; seeders: number; zeroBonus?: boolean }[];
 } = {}) {
   const torrents = (overrides.torrents ?? [
@@ -39,6 +40,7 @@ function context(overrides: {
       userId: 1,
       haremCount: overrides.haremCount ?? 0,
       haremSeeding: overrides.haremSeeding ?? 0,
+      claimCount: overrides.claimCount ?? 0,
     },
     torrents,
   };

@@ -674,6 +674,59 @@ export const updateTrackerPolicyBody = trackerPolicy.partial().extend({
 });
 export type UpdateTrackerPolicyBody = z.infer<typeof updateTrackerPolicyBody>;
 
+/* ============================ 种子认领 ============================ */
+
+export const claimProgress = z.object({
+  /** 认领后累计做种秒数（基线差值）。 */
+  seeded_seconds: z.number().int(),
+  uploaded_bytes: z.number().int(),
+  required_seconds: z.number().int(),
+  required_bytes: z.number().int(),
+  /** 满足其一即达标。 */
+  reached: z.boolean(),
+});
+export type ClaimProgress = z.infer<typeof claimProgress>;
+
+export const claimStatus = z.enum(["active", "reached", "unreached", "given_up", "removed"]);
+export type ClaimStatus = z.infer<typeof claimStatus>;
+
+export const claimItem = z.object({
+  id: z.number().int(),
+  torrent_id: z.number().int(),
+  torrent_name: z.string(),
+  torrent_size: z.number().int(),
+  status: claimStatus,
+  expires_at: z.number(),
+  resolved_at: z.number().nullable(),
+  created_at: z.number(),
+  progress: claimProgress,
+});
+export type ClaimItem = z.infer<typeof claimItem>;
+
+export const claimsResponse = z.object({
+  items: z.array(claimItem),
+  /** 当前策略，供页面写明规则。 */
+  policy: z.object({
+    enabled: z.boolean(),
+    ttl_days: z.number().int(),
+    standard_seed_hours: z.number().int(),
+    standard_uploaded_times: z.number(),
+    max_per_user: z.number().int(),
+    give_up_deduct: z.number().int(),
+    unreached_deduct: z.number().int(),
+  }),
+});
+export type ClaimsResponse = z.infer<typeof claimsResponse>;
+
+/** 种子详情页：我是否已认领 + 站点是否开启认领。 */
+export const claimState = z.object({
+  enabled: z.boolean(),
+  claim: z.object({ id: z.number().int(), expires_at: z.number().int() }).nullable(),
+  /** 不能认领时的说明（已有做种者 / 人数已满 / 已认领）。 */
+  reason: z.string().nullable(),
+});
+export type ClaimState = z.infer<typeof claimState>;
+
 /* ============================ 速度档 ============================ */
 
 /**
@@ -2520,6 +2573,16 @@ export const staffSettings = z.object({
     max_peers: z.number().int().min(1),
     allow_ipv6: z.boolean(),
   }),
+  claims: z.object({
+    enabled: z.boolean(),
+    ttl_days: z.number().int(),
+    max_per_user: z.number().int(),
+    max_per_torrent: z.number().int(),
+    standard_seed_hours: z.number().int(),
+    standard_uploaded_times: z.number(),
+    give_up_deduct: z.number().int(),
+    unreached_deduct: z.number().int(),
+  }),
   uploads: z.object({
     /** 关闭后只挡新上传，已有图片仍可访问。 */
     images_enabled: z.boolean(),
@@ -2662,6 +2725,7 @@ export const updateStaffSettingsBody = z.object({
   password_reset: staffSettings.shape.password_reset.partial().optional(),
   tracker: staffSettings.shape.tracker.partial().optional(),
   uploads: staffSettings.shape.uploads.partial().optional(),
+  claims: staffSettings.shape.claims.partial().optional(),
 });
 export type UpdateStaffSettingsBody = z.infer<typeof updateStaffSettingsBody>;
 
