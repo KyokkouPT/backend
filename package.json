@@ -19,7 +19,11 @@
     "admin:create": "node --env-file-if-exists=.env --import tsx src/db/admin-cli.ts",
     "reset-password": "node --env-file-if-exists=.env --import tsx src/db/reset-password-cli.ts",
     "seed": "node --env-file-if-exists=.env --import tsx src/db/seed-cli.ts",
-    "db:check": "node --env-file-if-exists=.env --import tsx src/db/check.ts"
+    "db:check": "node --env-file-if-exists=.env --import tsx src/db/check.ts",
+    "backup": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts",
+    "backup:create": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts create",
+    "backup:verify": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts verify",
+    "backup:dry-run": "node --env-file-if-exists=.env --import tsx src/db/backup-cli.ts dry-run"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.3",

@@ -1,0 +1,86 @@
+# 后端 Nginx：唯一入口是它。
+#
+# 职责：
+# 1. 用 `X-Kyou-Secret` 挡住绕过前端直接打后端的请求；
+# 2. 把请求原样转给 Node（31001）。
+#
+# 注意 announce/scrape：**必须原样转发 `$request_uri`**。
+# Tracker 的 info_hash / peer_id 是二进制字节的百分号编码，
+# 一旦被 Nginx 重新规范化（比如合并 %2F、解码再编码），info_hash 就变了，
+# 客户端会一直报 torrent not found。
+
+# ${KYOU_SHARED_SECRET} 由容器启动时的 envsubst 注入（nginx 官方镜像的 templates 机制）。
+# 注意：本文件里除它之外**不能出现** ${...} 形式，否则 envsubst 会把它一起替换掉。
+map $http_x_kyou_secret $kyou_secret_ok {
+  default 0;
+  "${KYOU_SHARED_SECRET}" 1;
+}
+
+server {
+  listen 8080;
+  server_name _;
+
+  # 上传 .torrent / 字幕 / 图片的请求体可能到 5MB。
+  client_max_body_size 8m;
+
+  # 后端自己会输出安全头；这里只补 Nginx 层的。
+  server_tokens off;
+
+  location = /api/v1/health {
+    # 健康检查不校验 secret：容器编排与监控需要能探活。
+    proxy_pass http://backend:31001/api/v1/health;
+    access_log off;
+  }
+
+  location / {
+    if ($kyou_secret_ok = 0) {
+      return 403;
+    }
+
+    proxy_pass http://backend:31001;
+    proxy_http_version 1.1;
+
+    # 原样转发原始 URI（含百分号编码的二进制 query），不要用 $uri。
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_set_header X-Kyou-Secret $http_x_kyou_secret;
+
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+  }
+
+  # Tracker 端点是二进制 query 的敏感路径：单独一块，明确用 $request_uri。
+  location ~ ^/(announce|scrape)(/|$) {
+    if ($kyou_secret_ok = 0) {
+      return 403;
+    }
+
+    proxy_pass http://backend:31001$request_uri;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Tracker 必须知道客户端真实 IP，否则同 IP 限流会把所有人算成一个。
+    proxy_set_header X-Forwarded-For-Authoritative "1";
+    proxy_read_timeout 30s;
+
+    # Tracker 响应不能被任何中间层缓存。
+    add_header Cache-Control "no-store" always;
+  }
+
+  # 下载与 RSS 同样不允许缓存。
+  location ~ ^/(rss|rss\.xml|t/[0-9]+/download)$ {
+    if ($kyou_secret_ok = 0) {
+      return 403;
+    }
+    proxy_pass http://backend:31001$request_uri;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    add_header Cache-Control "no-store" always;
+  }
+}

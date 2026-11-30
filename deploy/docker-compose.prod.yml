@@ -1,0 +1,98 @@
+# KyokkouPT 生产编排（后端仓库持有，因为运维属于服务端）。
+#
+# 前置：
+#   backend  : docker build -f deploy/Dockerfile -t kyokkoupt-backend:latest .
+#   frontend : docker build -f deploy/Dockerfile -t kyokkoupt-frontend:latest .
+#
+# 两个仓库各自独立构建镜像，本文件只负责编排 —— 不跨仓库取构建上下文。
+#
+# 用前必改：
+#   1. ./env/*.env 各一份（参考 backend/.env.production.example 与
+#      frontend/.env.production.example），其中 backend.env 里设置 KYOU_SHARED_SECRET；
+#   2. FRONTEND_NGINX_DIR 指向 frontend 仓库的 deploy/nginx 目录
+#      （两个仓库独立，所以路径走环境变量，不复制那份配置）；
+#   3. 对外只暴露前端 Nginx 的 80 端口；HTTPS 由前置负载均衡或在此加 443。
+#
+# Nginx 配置里的 ${KYOU_SHARED_SECRET} 由官方镜像启动时的 envsubst 自动注入，
+# 不需要手工 sed。
+name: kyokkoupt
+
+services:
+  backend:
+    image: kyokkoupt-backend:latest
+    restart: unless-stopped
+    env_file:
+      - ./env/backend.env
+    volumes:
+      # SQLite 数据库与上传内容都在这里；换成 MySQL/PostgreSQL 时也可以保留挂载做备份中转。
+      - backend-data:/app/data
+    expose:
+      - "31001"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:31001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # 后端 Nginx：校验 X-Kyou-Secret，挡住绕过前端的直连。
+  backend-nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      KYOU_SHARED_SECRET: ${KYOU_SHARED_SECRET:?set KYOU_SHARED_SECRET in the shell or deploy/.env}
+    volumes:
+      - ./nginx/backend.conf.template:/etc/nginx/templates/default.conf.template:ro
+    expose:
+      - "8080"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  frontend:
+    image: kyokkoupt-frontend:latest
+    restart: unless-stopped
+    env_file:
+      - ./env/frontend.env
+    depends_on:
+      backend-nginx:
+        condition: service_started
+    expose:
+      - "31002"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # 前端 Nginx：唯一的对外入口。
+  frontend-nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_started
+      backend-nginx:
+        condition: service_started
+    environment:
+      KYOU_SHARED_SECRET: ${KYOU_SHARED_SECRET:?set KYOU_SHARED_SECRET in the shell or deploy/.env}
+    ports:
+      - "80:80"
+    volumes:
+      - ${FRONTEND_NGINX_DIR:?set FRONTEND_NGINX_DIR to the frontend repo deploy/nginx}/frontend.conf.template:/etc/nginx/templates/default.conf.template:ro
+      # 上 HTTPS 时挂证书，并把配置里的 443 server 打开。
+      # - ./certs:/etc/nginx/certs:ro
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  backend-data:

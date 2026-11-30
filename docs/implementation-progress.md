@@ -1296,3 +1296,70 @@ docs/29 的 NexusPHP `agent_allowed_family` + `agent_allowed_exception` 是正�
 ### 浏览器验收时修掉的 bug
 认领关闭时，种子详情页仍会渲染一个**空面板**（按钮组件内部返回 null，外层没判断）。
 改成只有 `claimState.enabled` 为真才渲染面板。
+
+## I1 · 备份/恢复/演练 + 生产部署产物（schema 未变，仍为 62）
+
+### 为什么先做这块
+功能已经很厚，但此前**没有任何可交付的部署产物，也没有备份恢复演练** ——
+真上线那天会卡在这里，比再做几个功能更要命。
+
+### 备份工具 `src/db/backup-cli.ts`
+命令：`create` / `verify` / `restore` / `dry-run` / `list`
+（package.json 里另有 `backup:create`、`backup:verify`、`backup:dry-run` 快捷入口）。
+
+- **SQLite 用 better-sqlite3 的 `backup()` 快照 API**，不用 `cp`：
+  WAL 模式下直接复制文件可能拿到"半个事务"的状态，`backup()` 拿到的是一致的。
+  测试里专门验证了「写入但不 checkpoint」的数据在备份里存在。
+- **MySQL/MariaDB/PostgreSQL 调用 `mysqldump` / `pg_dump`**，
+  工具不存在时**不假装成功**，而是打印出应执行的命令。
+- `verify` 只读：`integrity_check` + schema 版本 + 9 张关键表行数。
+- `restore` 必须 `--yes`；SQLite 恢复前先把现有库复制成 `*.before-restore-<时间>`，
+  并清掉 `-wal`/`-shm`（残留的 WAL 会把旧数据混回新库）。
+- `dry-run` 在**临时副本**上跑迁移，打印 `旧版本 → 新版本` 与应用的迁移清单，
+  跑完删临时库；只支持 SQLite（其它库应在 staging 实例演练，而不是在生产实例里复制库）。
+
+实测：把主库副本（schema 50）演练了一遍 → `50 → 62，应用 12 个迁移`，
+临时库清理正常，源库版本不变。
+
+### 部署产物
+两个仓库各自独立构建镜像，**编排文件不跨仓库取构建上下文**：
+
+| 文件 | 作用 |
+| --- | --- |
+| `backend/deploy/Dockerfile` | 多阶段构建，非 root 运行，内置 healthcheck |
+| `backend/deploy/nginx/backend.conf.template` | 校验 `X-Kyou-Secret`，健康检查免校验 |
+| `backend/deploy/docker-compose.prod.yml` | backend + backend-nginx + frontend + frontend-nginx |
+| `backend/deploy/env/*.env.example` | 两份环境变量模板 |
+| `frontend/deploy/Dockerfile` | Next 构建 + `next start` |
+| `frontend/deploy/nginx/frontend.conf.template` | 注入 secret、原样转发 `/announce`、`/scrape` |
+| `backend/docs/deployment.md` | 部署/升级/备份/排错手册 |
+
+`X-Kyou-Secret` 用 Nginx 官方镜像的 **envsubst 模板机制**注入，
+不再需要手工 sed。前端 Nginx 配置通过 `FRONTEND_NGINX_DIR` 环境变量引用，
+避免把另一仓库的文件复制一份（复制必然漂移）。
+
+### 实际验证（不是"写完就算"）
+- 后端镜像构建成功；容器内 `/api/v1/health` 200、`/api/v1/setup/status` 显示 schema 62；
+- 前端镜像构建成功；`/login` 200；
+- 两层 Nginx 串起来跑真实请求：
+  - 直连后端 Nginx **不带** secret → **403**
+  - 带 secret → **200**
+  - `/api/v1/health` 免 secret → **200**（编排探活需要）
+  - 经前端 Nginx 访问 `/api/v1/bootstrap` → **200**、`/login` → **200**
+  - `GET /announce/<passkey>?info_hash=<二进制百分号编码>...` 经前端 Nginx →
+    返回 `d14:failure reason15:invalid passkeye`，说明 query **没有被重新编码**
+    （被重编码的话会是 `invalid info_hash`）。
+- 两份 Nginx 配置都过了 `nginx -t`。
+
+### 构建期踩到的两个坑（已写进 Dockerfile 注释）
+1. `pnpm install` 在容器里失败（`ERR_PNPM_IGNORED_BUILDS`）：
+   必须把 `pnpm-workspace.yaml` 一起 COPY 进镜像，它是 pnpm 11 的构建脚本策略文件。
+2. 纯 `node dist/server.js` 启动失败（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`）：
+   `@kyokkou/contracts` / `config` 以 TS 源码形式通过 `file:` 依赖引入，
+   必须用 `tsx` 启动（`node --import tsx dist/server.js`），与项目 `start` 脚本一致。
+   另外补了 `.dockerignore`：不带它会把宿主 `node_modules` 拷进镜像，
+   导致 pnpm 尝试重建目录并在无 TTY 构建里失败。
+
+### 顺手修正
+`frontend/next.config.ts` 的注释原来写着"announce/scrape 由 app/announce/[[...passkey]]/route.ts 反代"，
+但**那个文件不存在**。改成如实描述：生产由前端 Nginx 原样转发，本地不经 Nginx 时 Tracker 需直连后端端口。

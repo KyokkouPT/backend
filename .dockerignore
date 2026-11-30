@@ -1,0 +1,13 @@
+# 同 frontend：宿主依赖与数据不进镜像。
+node_modules
+.pnpm-store
+dist
+data
+*.log
+.env
+.env.*
+!.env.production.example
+.git
+.github
+docker-compose.test.yml
+deploy/env
