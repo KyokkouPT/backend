@@ -1878,11 +1878,37 @@ export const requestItem = z.object({
   created_at: z.number(),
   resolved_at: z.number().nullable(),
   fulfilled_by: z.string().nullable(),
+  /** 投票截止时间；null 表示不设投票期或已通过。 */
+  deadline_at: z.number().nullable(),
+  /** 驳回理由（超时未达票或站务驳回）。 */
+  reject_reason: z.string().nullable(),
+  votes: z.object({ up: z.number().int(), down: z.number().int() }),
+  /** 我的票：1 支持 / -1 反对 / 0 未投。 */
+  my_vote: z.number().int(),
+  /** 我能否投票（登录 + 有权限 + 未截止 + 不是自己的求种）。 */
+  can_vote: z.boolean(),
 });
 export type RequestItem = z.infer<typeof requestItem>;
 
-export const requestsResponse = z.object({ items: z.array(requestItem) });
+export const requestsResponse = z.object({
+  items: z.array(requestItem),
+  /** 当前投票策略，供前端写明规则。 */
+  policy: z.object({ vote_days: z.number().int(), min_votes: z.number().int() }),
+});
 export type RequestsResponse = z.infer<typeof requestsResponse>;
+
+/** 投票：1 支持，-1 反对，0 撤销。 */
+export const voteRequestBody = z.object({
+  vote: z.union([z.literal(1), z.literal(-1), z.literal(0)]),
+});
+export type VoteRequestBody = z.infer<typeof voteRequestBody>;
+
+export const voteRequestResponse = z.object({
+  ok: z.literal(true),
+  votes: z.object({ up: z.number().int(), down: z.number().int() }),
+  my_vote: z.number().int(),
+});
+export type VoteRequestResponse = z.infer<typeof voteRequestResponse>;
 
 export const createRequestBody = z.object({
   title: z.string().min(4).max(190),
@@ -2365,6 +2391,10 @@ export const staffOperationsSettings = z.object({
     exchange_enabled: z.boolean(),
     request_min_bounty: z.number().int().min(0),
     request_max_bounty: z.number().int().min(0),
+    /** 求种投票期（天）；0 = 不设投票期。 */
+    request_vote_days: z.number().int().min(0).max(365),
+    /** 投票期结束所需最低支持票。 */
+    request_min_votes: z.number().int().min(0).max(1000),
   }),
   shop: z.object({
     rename_cooldown_days: z.number().int().min(0).max(3650),

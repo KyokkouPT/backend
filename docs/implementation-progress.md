@@ -930,3 +930,49 @@ docs/16 §"不做论坛；评论与用户私信已纳入功能补齐计划，不
 打开会话时后端已标记已读，但顶栏徽标来自 `bootstrap`（页面加载时算的旧值），
 于是会出现"消息看了、红点还在"。在会话组件里挂载后 `router.refresh()` 一次让布局重取计数；
 依赖数组为空，不会循环刷新。
+
+## F3 · 求种投票与超时裁决（schema 55）
+
+### 缺口
+求种已有「悬赏托管 + 站务结算」，但**没有任何筛选机制**：
+没人想看的求种会永远挂在那里占版面，托管魔力也一直冻着。
+docs/29 §14.2 的 offers 机制是「先投票、够票才允许上传」，本项目取它的**意图**（筛选）而非形态。
+
+### 本次实现
+- 迁移 `054_request_votes`：`request_votes(request_id, user_id, vote, created_at, updated_at)`，
+  `unique(request_id, user_id)`；`requests` 增加 `deadline_at`、`reject_reason`。
+- `lib/request-votes.ts`：
+  - `voteRequest`：`1` 支持 / `-1` 反对 / `0` 撤票（点击同一个按钮即撤销）；
+    不能给自己投；求种已结束或投票期已过拒绝；
+  - `voteSummaries`：批量取票数 + 我的票（列表用，避免 N+1）；
+  - `expireRequestVotes`：到点裁决 —— 支持票 ≥ `min_votes` **且** 支持 > 反对 →
+    通过（清掉 `deadline_at`，继续等人交付）；否则 → `rejected` + **退还托管悬赏** + 通知。
+    条件更新带 `status = open`，重复运行不会二次退款。
+- 设置：`economy.request_vote_days`（默认 7，0 = 不设投票期）、`economy.request_min_votes`（默认 3），
+  运营设置页可改；创建求种时按 `vote_days` 写入 `deadline_at`。
+- 接口：`POST /requests/:id/vote`（`request.vote` + CSRF）；列表返回 `votes` / `my_vote` /
+  `can_vote` / `deadline_at` / `reject_reason` / `policy`。
+- 调度：挂在每 5 分钟的过期任务里（与警告、促销、勋章同一批），失败不影响其它任务。
+- 前端：求种卡片显示票数、投票截止时间、未通过原因；「支持 / 反对」按钮高亮我的票；
+  运营设置增加两个数字框。
+
+### 踩到并修掉的两个跨切面问题
+1. **`loadSettings` 原来是浅合并**：库里存的 `economy` 快照会整体覆盖默认值，
+   新加字段直接变成 `undefined` → 用到它的接口 500。
+   这在容器里先炸（30 个测试红），在真实老站升级时同样会炸。
+   改成**一层深合并**（只接受默认值里已有的字段，避免脏数据撑爆 schema），
+   并新增 `test/settings-merge.test.ts` 三个用例锁住。
+2. **新增权限点不会出现在已有等级里**：`BASE_PERMISSIONS` 只影响新建的等级行，
+   老库的 `classes.permissions_json` 是历史快照，结果是「功能上线了但没人能用，且不报错」。
+   新增迁移 `055_backfill_request_vote`：给已有 `request.create` 的等级补 `request.vote`，
+   可重入、JSON 损坏时跳过；`test/permission-backfill.test.ts` 四个用例覆盖。
+
+### 验收
+- `test/request-votes.test.ts` 12 项：投票/改票/撤票、不能给自己投、404/400、
+  缺 CSRF、列表票数与 `can_vote`、创建时写期限、达标通过不退款、不足驳回退款+通知、
+  支持多但未达最低票数也驳回、已结束不能再投、投票期过了不能再投、`voteSummaries` 零值、撤票不留行。
+- 四库矩阵 59 文件 542 测试通过；前端 typecheck + build 通过。
+- ego-browser 验证：axue 发求种（自己看不到投票按钮，符合预期）→ root 看到「支持 / 反对」→
+  投支持（1/0）→ 再点变撤票（0/0）→ 投反对（0/1）→ 改回支持（1/0）；
+  运营设置里「求种投票期 = 7」「最低支持票 = 3」。
+  截图 `_screenshots/f3-request-votes.png`、`f3-vote-settings.png`（未做视觉复核）。

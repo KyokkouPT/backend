@@ -611,6 +611,20 @@ export interface RequestsTable {
   created_at: number;
   resolved_at: number | null;
   fulfilled_by: number | null;
+  /** 投票截止时间；null 表示不设期限。 */
+  deadline_at: number | null;
+  /** 驳回理由（超时未达票或站务驳回）。 */
+  reject_reason: string | null;
+}
+
+export interface RequestVotesTable {
+  id: Generated<number>;
+  request_id: number;
+  user_id: number;
+  /** 1 = 支持，-1 = 反对 */
+  vote: number;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface UserPreferencesTable {
@@ -870,6 +884,7 @@ export interface Database {
   redemptions: RedemptionsTable;
   invites: InvitesTable;
   requests: RequestsTable;
+  request_votes: RequestVotesTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

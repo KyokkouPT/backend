@@ -12,6 +12,7 @@ import { expireWornMedals } from "./medals.js";
 import { runAccountInactivity } from "./account-inactivity.js";
 import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
+import { expireRequestVotes } from "./request-votes.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -176,6 +177,12 @@ async function runJob(job: JobState): Promise<void> {
       // 过期勋章不再占佩戴位。
       const expiredMedals = await expireWornMedals(db);
       if (expiredMedals > 0) logger?.info({ expiredMedals }, "expired medals unworn");
+      // 求种投票期到点裁决：通过的取消期限，不通过的驳回退款。
+      const requestSettings = await loadSettings(db);
+      const votes = await expireRequestVotes(db, {
+        minVotes: requestSettings.economy.request_min_votes,
+      });
+      if (votes.approved > 0 || votes.rejected > 0) logger?.info(votes, "request votes settled");
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

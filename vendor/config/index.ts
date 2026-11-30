@@ -63,6 +63,10 @@ export const economySettings = z.object({
   exchange_enabled: z.boolean(),
   request_min_bounty: z.number().int().min(0),
   request_max_bounty: z.number().int().min(0),
+  /** 求种投票期（天）；0 表示不设投票期，求种一直有效。 */
+  request_vote_days: z.number().int().min(0).max(365),
+  /** 投票期结束时至少需要多少支持票才保留；不足则驳回并退款。 */
+  request_min_votes: z.number().int().min(0).max(1000),
 });
 
 export const reviewSettings = z.object({
@@ -220,6 +224,8 @@ export const DEFAULT_SETTINGS: Settings = {
     exchange_enabled: true,
     request_min_bounty: 500,
     request_max_bounty: 50000,
+    request_vote_days: 7,
+    request_min_votes: 3,
   },
   review: {
     auto_approve_trusted: true,

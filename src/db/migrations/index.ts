@@ -52,6 +52,8 @@ import { migration050 } from "./050_hnr_pardon.js";
 import { migration051 } from "./051_user_rainbow.js";
 import { migration052 } from "./052_comments.js";
 import { migration053 } from "./053_private_messages.js";
+import { migration054 } from "./054_request_votes.js";
+import { migration055 } from "./055_backfill_request_vote.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -108,6 +110,8 @@ export const migrations: Migration[] = [
   migration051,
   migration052,
   migration053,
+  migration054,
+  migration055,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

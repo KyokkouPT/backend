@@ -39,6 +39,7 @@ export const BASE_PERMISSIONS = [
   "torrent.download",
   "request.create",
   "request.fulfill",
+  "request.vote",
   "subtitle.upload",
   "comment.post",
   "user.view_profile",

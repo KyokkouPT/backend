@@ -4,6 +4,8 @@ import {
   createRequestBody,
   fulfillRequestBody,
   requestActionResponse,
+  voteRequestBody,
+  voteRequestResponse,
   requestsResponse,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
@@ -15,6 +17,7 @@ import { normalizeUsername } from "../lib/username.js";
 import { parseOrThrow } from "../lib/validate.js";
 import { hueFor } from "../lib/serialize.js";
 import { loadSettings } from "../lib/settings.js";
+import { voteRequest, voteSummaries } from "../lib/request-votes.js";
 
 function requireStaff(request: Parameters<typeof requireAuth>[0]): ReturnType<typeof requireAuth> {
   const auth = requireAuth(request);
@@ -29,6 +32,10 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
     const { db } = deps;
 
     app.get(`${API_PREFIX}/requests`, async (request) => {
+      const auth = request.auth ?? null;
+      const viewerId = auth ? Number(auth.user.id) : null;
+      const canVoteBase = auth ? auth.permissions.includes("request.vote") : false;
+      const settings = await loadSettings(db);
       const query = request.query as { status?: string };
       let builder = db
         .selectFrom("requests as r")
@@ -43,6 +50,9 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
           "r.status as status",
           "r.created_at as created_at",
           "r.resolved_at as resolved_at",
+          "r.deadline_at as deadline_at",
+          "r.reject_reason as reject_reason",
+          "r.user_id as user_id",
           "u.username as user_name",
           "c.slug as category_slug",
           "c.name as category_name",
@@ -54,26 +64,49 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
       }
 
       const rows = await builder.orderBy("r.created_at", "desc").limit(50).execute();
+      const now = Date.now();
+      const summaryMap = await voteSummaries(
+        db,
+        rows.map((row) => Number(row.id)),
+        viewerId,
+      );
 
       return requestsResponse.parse({
-        items: rows.map((row) => ({
-          id: Number(row.id),
-          user: {
-            name: row.user_name ?? "未知",
-            hue: hueFor(row.user_name ?? "unknown"),
-          },
-          title: row.title,
-          description: row.description,
-          category:
-            row.category_slug && row.category_name
-              ? { slug: row.category_slug, name: row.category_name }
-              : null,
-          bounty: Number(row.bounty_bonus),
-          status: row.status,
-          created_at: Number(row.created_at),
-          resolved_at: row.resolved_at === null ? null : Number(row.resolved_at),
-          fulfilled_by: row.fulfilled_by,
-        })),
+        items: rows.map((row) => {
+          const summary = summaryMap.get(Number(row.id)) ?? { up: 0, down: 0, mine: 0 };
+          return {
+            id: Number(row.id),
+            user: {
+              name: row.user_name ?? "未知",
+              hue: hueFor(row.user_name ?? "unknown"),
+            },
+            title: row.title,
+            description: row.description,
+            category:
+              row.category_slug && row.category_name
+                ? { slug: row.category_slug, name: row.category_name }
+                : null,
+            bounty: Number(row.bounty_bonus),
+            status: row.status,
+            created_at: Number(row.created_at),
+            resolved_at: row.resolved_at === null ? null : Number(row.resolved_at),
+            fulfilled_by: row.fulfilled_by,
+            deadline_at: row.deadline_at === null ? null : Number(row.deadline_at),
+            reject_reason: row.reject_reason ?? null,
+            votes: { up: summary.up, down: summary.down },
+            my_vote: summary.mine,
+            can_vote:
+              canVoteBase &&
+              row.status === "open" &&
+              viewerId !== null &&
+              Number(row.user_id) !== viewerId &&
+              (row.deadline_at === null || Number(row.deadline_at) > now),
+          };
+        }),
+        policy: {
+          vote_days: settings.economy.request_vote_days,
+          min_votes: settings.economy.request_min_votes,
+        },
       });
     });
 
@@ -141,6 +174,11 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
             created_at: now,
             resolved_at: null,
             fulfilled_by: null,
+            deadline_at:
+              settings.economy.request_vote_days > 0
+                ? now + settings.economy.request_vote_days * 86_400_000
+                : null,
+            reject_reason: null,
           })
           .execute();
       });
@@ -152,6 +190,35 @@ export function requestRoutes(deps: { db: Db }): FastifyPluginAsync {
           message: `已发布，悬赏 ${String(body.bounty)} 魔力值已冻结`,
         }),
       );
+    });
+
+    /**
+     * 投票 / 改票 / 撤票（`vote: 0`）。
+     *
+     * 一人一票；不能给自己投；投票期结束后拒绝。
+     */
+    app.post(`${API_PREFIX}/requests/:id/vote`, async (request) => {
+      const auth = requireAuth(request);
+      if (!auth.permissions.includes("request.vote")) {
+        throw new HttpProblem(403, "forbidden", "当前等级不能投票");
+      }
+      assertCsrf(request, auth.session);
+
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("request_not_found", "求种不存在");
+      const body = parseOrThrow(voteRequestBody, request.body ?? {});
+
+      const summary = await voteRequest(db, {
+        requestId: id,
+        userId: Number(auth.user.id),
+        vote: body.vote,
+      });
+
+      return voteRequestResponse.parse({
+        ok: true,
+        votes: { up: summary.up, down: summary.down },
+        my_vote: summary.mine,
+      });
     });
 
     app.post(`${API_PREFIX}/requests/:id/cancel`, async (request) => {

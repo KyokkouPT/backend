@@ -81,6 +81,8 @@ describe("migrations", () => {
         { version: 51, name: "user_rainbow" },
         { version: 52, name: "comments" },
         { version: 53, name: "private_messages" },
+        { version: 54, name: "request_votes" },
+        { version: 55, name: "backfill_request_vote" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();
