@@ -1523,3 +1523,46 @@ invites / requests），列为两边都存在的字段（迁移新增列不算�
 测试从 12 项增到 19 项：评论跳过候选、求种只导 allowed 且悬赏为 0、
 已用邀请挂受邀人、勋章不带旧倍率、流水 kind 映射与余额接续、
 五类重复导入为 0、dry-run 不写五类。四库矩阵 68 文件 **656** 测试通过。
+
+## G4 · H&R 对齐常见 PT 站规则（schema 66）
+
+对照某站点的 H&R 规则逐条落地。**不是全部照搬**，差异见下。
+
+### 本次实现
+| 需求 | 实现 |
+| --- | --- |
+| 下载**完成**时开始考核 | `evaluateHnr` 新增 `completedNow`，由 `persist.ts` 的 `event=completed && !alreadyCompleted` 传入 |
+| 种子级开关 | `torrents.hr`：`inherit` / `on` / `off`，发布者上传时可选 |
+| 未达标发通知 | 站内信 `kind=hnr`，链接到 `/me/hnr`；达标不打扰 |
+| 自动 ban 规则 | `auto_rules` 表 + `hnr_ban` 执行器；默认关闭、支持 dry_run、可配阈值 |
+| 等级线 | `hnr_policies.exempt_min_class_rank`：rank 达到即不产生义务 |
+| 列表/详情 HR 标记 | `torrentSummary` 新增 `hnr` / `hnr_mode`（已把种子级覆盖与分区策略合算） |
+| RSS `[HR]` | 被考核种子的 `<title>` 末尾加 `[HR]`，方便盒子按关键词过滤 |
+
+### 与参考站点的差异（有意为之）
+1. **通知用站内信，不用私信。** H&R 是系统判定，混进私信收件箱会让「谁给我发的」变得混乱；
+   站内信带链接，首页与通知列表都能直达处理页。
+2. **契约（contract）免疫未做。** 参考站点有「参与契约期间免疫」，
+   本项目没有契约系统；等契约功能落地后再接，不预先造一个假开关。
+3. **自动规则做成通用表。** `auto_rules` 有 `kind` + `params_json`，
+   目前只实现 `hnr_ban`，`class_demote` / `warn` / `notify` 留了位置但不假装已实现。
+4. **默认值改为 7 天 / 24 小时**（对齐参考站点），但 `requirement` 默认仍是 `seed_time`，
+   没有跟着改成「做种与分享率都要」——那会让存量站点突然变严。
+
+### 关键实现细节
+- **终态后重新下载从 0 重新算**：义务进入 `reached/unreached/pardoned/voided` 时记下
+  `reset_downloaded`；之后 `downloaded - baseline` 达到门槛才把同一行重置为 `inspecting`
+  （唯一约束不允许新建第二条）。进行中则继续累计，不重置。
+- **自动封禁的免疫规则**：管理员/版主、等级线以上、等级自带 `exempt_hr` 一律跳过。
+- **封禁即踢会话**：同一事务里删 `sessions`，避免已登录客户端继续用。
+- **坏参数不执行**：`params_json` 解析失败视为空参数，宁可不封也不误封。
+
+### 验收
+- 新增 `test/hnr-ratio.test.ts` 26 项 + `test/hnr-torrent-switch.test.ts` 21 项，
+  覆盖：完成才起算、种子级三态、等级线豁免、未达标通知（达标不通知）、
+  自动封禁（阈值/dry_run/免疫/禁用）、RSS `[HR]`、规则 CRUD 与权限。
+- 全量 70 文件 **696 测试通过**；四库矩阵此前已验证到 682，本轮改动后再跑。
+
+### 顺手修掉的两个测试脆弱点
+1. `test/tracker.test.ts` 依赖「达门槛就建义务」，改成完成起算后失效 —— 这是**语义变更**导致，已确认符合预期。
+2. `test/username.test.ts` 手工补列模拟旧库，又漏了新列（第三次）。已补齐并加注释说明「加列时要同步」。
