@@ -19,6 +19,13 @@ let workDir = "";
 let sourceDb = "";
 const cli = join(process.cwd(), "src", "db", "backup-cli.ts");
 
+/**
+ * 这些用例要 fork 子进程、跑完整迁移（60+ 个），单条 0.7–1.7s；
+ * 机器负载高时会到 4–5s，正好撞上 vitest 默认 5s 超时。
+ * 所以显式放宽到这里，并让每条用例带上同样数值 —— 否则偶发红会掩盖真问题。
+ */
+const CLI_TIMEOUT = 60_000;
+
 async function runCli(args: string[], env: Record<string, string> = {}): Promise<{ code: number; out: string }> {
   return new Promise((resolvePromise) => {
     const child = spawn(
@@ -105,21 +112,21 @@ describe("backup create / verify", () => {
     } finally {
       probe.close();
     }
-  });
+  }, CLI_TIMEOUT);
 
   it("verify 对损坏文件给出非零退出码", async () => {
     const broken = join(workDir, "broken.db");
     await writeFile(broken, Buffer.from("not a database"));
     const result = await runCli(["verify", "--file", broken]);
     expect(result.code).not.toBe(0);
-  });
+  }, CLI_TIMEOUT);
 
   it("list 列出已有备份", async () => {
     const outDir = join(workDir, "backups");
     const result = await runCli(["list", "--dir", outDir]);
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/kyokkou-\d{8}-\d{6}\.db/);
-  });
+  }, CLI_TIMEOUT);
 });
 
 describe("restore", () => {
@@ -129,7 +136,7 @@ describe("restore", () => {
     const result = await runCli(["restore", "--file", join(outDir, file)]);
     expect(result.code).not.toBe(0);
     expect(result.out).toContain("--yes");
-  });
+  }, CLI_TIMEOUT);
 
   it("恢复覆盖目标库并先留档", async () => {
     const outDir = join(workDir, "backups");
@@ -153,7 +160,7 @@ describe("restore", () => {
 
     const archived = (await readdir(workDir)).filter((name) => name.includes("before-restore"));
     expect(archived.length).toBeGreaterThan(0);
-  });
+  }, CLI_TIMEOUT);
 });
 
 describe("dry-run", () => {
@@ -176,5 +183,5 @@ describe("dry-run", () => {
       .get() as { version: number };
     after.close();
     expect(versionAfter.version).toBe(versionBefore.version);
-  });
+  }, CLI_TIMEOUT);
 });

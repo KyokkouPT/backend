@@ -328,7 +328,11 @@ export function staffAdminRoutes(deps: { db: Db }): FastifyPluginAsync {
         patch.email = email;
       }
       if (body.status) patch.status = body.status;
-      if (body.password) patch.password_hash = await hashPassword(body.password);
+      if (body.password) {
+        patch.password_hash = await hashPassword(body.password);
+        // 站务重置密码后，导入带进来的旧哈希立即作废。
+        await db.deleteFrom("legacy_passwords").where("user_id", "=", id).execute();
+      }
       if (body.uploaded !== undefined) patch.uploaded = body.uploaded;
       if (body.downloaded !== undefined) patch.downloaded = body.downloaded;
       if (body.invite_balance !== undefined) patch.invite_balance = body.invite_balance;

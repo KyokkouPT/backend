@@ -639,6 +639,17 @@ export interface SubtitlesTable {
   created_at: number;
 }
 
+export interface LegacyPasswordsTable {
+  id: Generated<number>;
+  user_id: number;
+  /** nexusphp-sha256 | nexusphp-md5 */
+  scheme: string;
+  /** 旧系统的 secret（十六进制）。 */
+  secret_hex: string;
+  passhash: string;
+  created_at: number;
+}
+
 export interface ClaimsTable {
   id: Generated<number>;
   user_id: number;
@@ -982,6 +993,7 @@ export interface Database {
   client_rules: ClientRulesTable;
   speed_tiers: SpeedTiersTable;
   claims: ClaimsTable;
+  legacy_passwords: LegacyPasswordsTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;
   comments: CommentsTable;

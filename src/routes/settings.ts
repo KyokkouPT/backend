@@ -146,6 +146,8 @@ export function settingsRoutes(deps: { db: Db; config: AppConfig }): FastifyPlug
           .set({ password_hash: await hashPassword(body.password) })
           .where("id", "=", Number(auth.user.id))
           .execute();
+        // 主动改密码后，导入时带进来的旧哈希立即作废。
+        await db.deleteFrom("legacy_passwords").where("user_id", "=", Number(auth.user.id)).execute();
         // 密码修改后旧 session 全部失效。
         await deleteAllSessionsOfUser(db, Number(auth.user.id));
         await db.deleteFrom("email_verifications").where("user_id", "=", Number(auth.user.id))

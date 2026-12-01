@@ -189,6 +189,9 @@ export async function resetPasswordWithToken(
       .set({ password_hash: passwordHash })
       .where("id", "=", userId)
       .execute();
+    // 找回密码相当于设置了一个新密码：旧的 legacy 哈希必须一起删掉，
+    // 否则旧密码仍然能登录（安全性倒退）。
+    await trx.deleteFrom("legacy_passwords").where("user_id", "=", userId).execute();
     await trx
       .updateTable("password_resets")
       .set({ used_at: now })

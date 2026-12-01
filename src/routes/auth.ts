@@ -21,6 +21,7 @@ import type { AppConfig } from "../config.js";
 import type { Db } from "../db/db.js";
 import { assertCsrf } from "../auth/csrf.js";
 import { hashPassword, runDummyKdf, verifyPassword } from "../auth/password.js";
+import { tryUpgradeLegacyPassword } from "../auth/legacy-upgrade.js";
 import { loadClassById, loadClassBySlug } from "../lib/classes.js";
 import {
   CSRF_COOKIE,
@@ -129,9 +130,32 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
           .executeTakeFirst();
 
         // 用户不存在也跑一次等价 KDF，避免用响应时间枚举账号。
-        const valid = user
+        let valid = user
           ? await verifyPassword(user.password_hash, body.password)
           : (await runDummyKdf(body.password), false);
+
+        /**
+         * 从 NexusPHP 等系统导入的用户，库里存的是旧算法哈希，scrypt 一定失败。
+         * 这时给旧算法一次机会；成功就在事务外先升级成 scrypt（同时删掉 legacy 记录），
+         * 下面的 `current.password_hash !== user.password_hash` 检查会读到旧值，
+         * 所以要在进入 guardedLogin 之前完成升级，并同步更新内存里的 user。
+         */
+        let upgradedHash: string | null = null;
+        if (user && !valid) {
+          const upgraded = await tryUpgradeLegacyPassword(db, {
+            userId: Number(user.id),
+            password: body.password,
+          });
+          if (upgraded) {
+            const refreshed = await db
+              .selectFrom("users")
+              .select("password_hash")
+              .where("id", "=", user.id)
+              .executeTakeFirst();
+            upgradedHash = refreshed?.password_hash ?? null;
+            valid = upgradedHash !== null;
+          }
+        }
 
         const settings = await loadSettings(db);
         const attempt = await guardedLogin(db, config, settings.login_security, {
@@ -140,7 +164,7 @@ export function authRoutes(deps: { db: Db; config: AppConfig }): FastifyPluginAs
           ip: request.ip, userAgent: request.headers["user-agent"] ?? "", hasTwofaCode: Boolean(body.totp_code?.trim()),
         }, async (trx) => {
           const current = user ? await trx.selectFrom("users").selectAll().where("id", "=", user.id).executeTakeFirst() : null;
-          if (!current || !valid || current.password_hash !== user?.password_hash ||
+          if (!current || !valid || current.password_hash !== (upgradedHash ?? user?.password_hash) ||
               (current.username !== identifierLower && current.email !== identifierLower)) {
             throw new HttpProblem(401, "invalid_credentials", "用户名或密码不正确");
           }

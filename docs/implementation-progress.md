@@ -1467,3 +1467,39 @@ invites / requests），列为两边都存在的字段（迁移新增列不算�
 ### 结论
 主站库具备升级条件（演练全绿），Docker 部署链路可用。
 **但正式迁移尚未执行** —— `data/kyokkou.db` 仍是 schema 50，等确认后再跑 `pnpm migrate`。
+
+## I4 · NexusPHP → KyokkouPT 导入（schema 63）
+
+### 三条必须先讲清的事实
+1. **密码不能转换**。NexusPHP 是 `sha256(secret + sha256(password))`（老库还有 `md5(secret+pw+secret)`），
+   我们是 scrypt。所以把旧 `secret`/`passhash` 存进 `legacy_passwords`，
+   用户**第一次用原密码登录成功后立刻升级成 scrypt 并删除旧记录**。
+2. **`.torrent` 文件必须存在**。NexusPHP 只存 `filename`；info_hash 是文件内容的函数，
+   没有文件**无法重建**（重建会变 hash，所有客户端现有任务失效）→ 跳过并写进报告。
+3. **id 会变**。用户/种子都通过映射表换算，导入后不要拿旧 id 对新库。
+
+### 实现
+- 迁移 `063_legacy_passwords`：`user_id`(唯一) / `scheme` / `secret_hex` / `passhash`。
+- `auth/legacy-password.ts`：按两种旧算法校验（`nexusphp-sha256` / `nexusphp-md5`）。
+- `auth/legacy-upgrade.ts`：校验通过 → **先写新哈希再删旧记录**（顺序反了会在中途崩溃时把用户锁在门外）。
+- 登录流程接入：scrypt 失败且存在 legacy 记录时给旧算法一次机会；升级后同步更新内存中的
+  `user.password_hash`，避免后续 `current.password_hash !== user.password_hash` 的 TOCTOU 检查误判。
+- **三处改密码都会删 legacy 记录**（找回密码 / 用户改密 / 站务重置）：
+  否则旧密码仍然能登录，等于安全性倒退。
+- `lib/import-nexusphp.ts`：读源库（裸 SQL，不套 Kysely 类型 —— 源结构随版本变）、
+  写目标库、返回可读报告。幂等：用户名 / info_hash / `(user_id, torrent_id)` 三处判重。
+- `db/import-nexusphp-cli.ts`：`pnpm import:nexusphp --source=<mysql://…|file:*.db>`，
+  **默认 dry-run**，要 `--apply` 才写库；支持 `--category-map` / `--class-map` / `--torrents-dir` / `--limit`。
+- 兜底分类不存在时**直接失败**，不会导入一半。
+
+### 验收
+- `test/import-nexusphp.test.ts` 12 项：用户导入并保存旧密码、重复导入幂等、
+  disabled→banned、种子导入且 info_hash 与原站一致、缺文件跳过并记录、
+  文件与库中 hash 不一致跳过、分类映射与兜底、下载记录 id 映射、重复不重复写、
+  dry-run 不写库、**旧密码真实登录后自动升级 scrypt 且旧记录被删**、旧密码错误不升级。
+- 四库矩阵 68 文件 649 测试通过；后端 typecheck + build 通过。
+
+### 顺手修掉一个脆弱的测试
+`backup.test.ts` 每条用例要 fork 子进程 + 跑 60+ 个迁移（0.7–1.7s），
+负载高时会到 4–5s，正好贴着 vitest 默认 5s 超时 → 偶发红。
+给它显式 60s 超时（这是结构性慢，不是偶发），不再让假红掩盖真问题。
