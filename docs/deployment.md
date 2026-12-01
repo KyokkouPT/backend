@@ -103,6 +103,9 @@ docker compose -f docker-compose.prod.yml exec \
 工具在 `backend/src/db/backup-cli.ts`，容器里同样可用：
 
 ```bash
+# 迁移演练（推荐每次升级前都跑）：备份 → 迁移副本 → 逐表内容比对 → 权限回填校验
+docker compose exec backend node --import tsx dist/db/backup-cli.js rehearse
+
 # 创建备份（SQLite 用 better-sqlite3 的快照 API，WAL 下也一致）
 docker compose exec backend node --import tsx dist/db/backup-cli.js create --out data/backup
 
@@ -127,8 +130,8 @@ docker compose exec backend node --import tsx dist/db/backup-cli.js dry-run
 # 1) 备份
 docker compose exec backend node --import tsx dist/db/backup-cli.js create --out data/backup
 
-# 2) 备份副本上演练迁移（SQLite）
-docker compose exec backend node --import tsx dist/db/backup-cli.js dry-run
+# 2) 在副本上演练迁移并比对数据（SQLite）
+docker compose exec backend node --import tsx dist/db/backup-cli.js rehearse
 
 # 3) 拉新镜像 / 重新构建
 docker compose -f docker-compose.prod.yml up -d --build

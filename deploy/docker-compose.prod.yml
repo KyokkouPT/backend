@@ -85,7 +85,8 @@ services:
     environment:
       KYOU_SHARED_SECRET: ${KYOU_SHARED_SECRET:?set KYOU_SHARED_SECRET in the shell or deploy/.env}
     ports:
-      - "80:80"
+      # 端口可覆盖：同一台机器上可能已有别的服务占着 80。
+      - "${FRONTEND_PORT:-80}:80"
     volumes:
       - ${FRONTEND_NGINX_DIR:?set FRONTEND_NGINX_DIR to the frontend repo deploy/nginx}/frontend.conf.template:/etc/nginx/templates/default.conf.template:ro
       # 上 HTTPS 时挂证书，并把配置里的 443 server 打开。

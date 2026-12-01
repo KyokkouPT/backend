@@ -1410,3 +1410,60 @@ SQLite 是单写者模型 —— 这是模型限制，不是代码 bug。
 ### 验收
 - 四库矩阵 67 文件 637 测试通过；后端 typecheck + build 通过。
 - 压测脚本在隔离库 `qa-load.db` 上跑出上表数据，跑完已清理。
+
+## I3 · 主站迁移演练 + Docker 部署实测
+
+### 演练（新增 `backup rehearse` 子命令）
+`dry-run` 只能证明"迁移跑得完"，不能证明"数据没被动过"。所以加了 `rehearse`：
+备份 → 迁移副本 → **逐表比对行数与内容哈希** → 校验权限回填 → 报告。
+
+比对的是 7 张有业务含义的表（users / torrents / snatches / bonus_ledger / classes /
+invites / requests），列为两边都存在的字段（迁移新增列不算数据变化）。
+
+**主站库实测结果（schema 50 → 62，12 个迁移）：**
+
+```
+[1/4] 已备份主库：data/backup/kyokkou-20261201-093755.db
+[2/4] 迁移前 schema 50，已记录 7 张表的内容指纹
+[3/4] 迁移完成：50 → 62，应用 12 个迁移
+  ✓ 完整性检查 ok
+  ✓ users          7 行，内容一致
+  ✓ torrents       8 行，内容一致
+  ✓ snatches       3 行，内容一致
+  ✓ bonus_ledger   179 行，内容一致
+  ~ classes        17 行，内容变化（权限回填，符合预期）
+  ✓ invites        1 行，内容一致
+  ✓ requests       1 行，内容一致
+  权限回填：
+    ✓ 有 request.create 的等级都已补上 request.vote
+    ✓ 有 comment.moderate 的等级都已补上 subtitle.manage
+    ✓ 有 staff.settings 的等级都已补上 staff.pages
+  预置数据：speed_tiers 11 行
+演练通过。
+```
+
+`classes` 是唯一内容变化的表，且变化只来自 `permissions_json` 回填 —— 这正是迁移 055/056/058 的预期行为。
+
+### Docker 部署实测
+用**演练后的主站数据**（schema 62）挂进容器，按 `docker-compose.prod.yml` 起整套
+（backend + backend-nginx + frontend + frontend-nginx），逐项验证：
+
+| 检查 | 结果 |
+| --- | --- |
+| 后端容器健康、启动即迁移 | ✓ healthy，`/api/v1/health` 200 |
+| 经前端 Nginx 的 `bootstrap` | ✓ 200，返回真实站点配置 |
+| 经前端 Nginx 的 `torrents` 列表 | ✓ 返回真实种子（Dune / Oppenheimer） |
+| 经前端 Nginx 的 `announce`（真实 passkey + 二进制 info_hash） | ✓ 返回 peer 列表 `d8:completei1e...` |
+| 浏览器登录（经 Nginx） | ✓ 200，lightbringer |
+| 页面渲染 `/` `/browse` `/rules` `/staff/pages` `/t/1` | ✓ 无"后端返回/加载失败"错误；详情页有评论与字幕区 |
+| 直连后端 Nginx **不带** secret | ✓ **403** |
+| 直连后端 Nginx 带 secret | ✓ 200 |
+
+### 顺带改进
+- 编排里对外端口改成 `${FRONTEND_PORT:-80}`：同一台机器上 80 常被占用，
+  E2E 时用 `FRONTEND_PORT=31990` 就能避让，不必复制一份 compose。
+- 部署文档补上 `rehearse` 命令，并把升级流程第 2 步从 `dry-run` 换成 `rehearse`。
+
+### 结论
+主站库具备升级条件（演练全绿），Docker 部署链路可用。
+**但正式迁移尚未执行** —— `data/kyokkou.db` 仍是 schema 50，等确认后再跑 `pnpm migrate`。
