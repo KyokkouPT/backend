@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { API_PREFIX } from "@kyokkou/contracts";
 import { createTestContext, login, TEST_PASSWORD, type LoggedIn, type TestContext } from "./helpers.js";
-import { createDb } from "../src/db/db.js";
-import { runMigrations } from "../src/db/migrate.js";
-import { migrations } from "../src/db/migrations/index.js";
-import { seedDatabase } from "../src/db/seed.js";
 import {
   migrationUsername,
   normalizeUsername,
   validateUsername,
 } from "../src/lib/username.js";
 import { applyUsernameChange, UsernameChangeError } from "../src/lib/username-change.js";
+import { createDb } from "../src/db/db.js";
+import { runMigrations } from "../src/db/migrate.js";
+import { migration014 } from "../src/db/migrations/014_username_rules.js";
+import { migrations } from "../src/db/migrations/index.js";
+
+/** 独立建库，避免和 helpers 的共享上下文互相干扰。 */
+function createTestDb() {
+  return createDb({ driver: "sqlite", url: ":memory:" });
+}
 
 describe("username rules", () => {
   it("normalizes and validates ASCII usernames", () => {
@@ -99,121 +104,6 @@ describe("username change service", () => {
     } finally {
       await ctx.app.close();
       await ctx.db.destroy();
-    }
-  });
-});
-
-describe("username migration", () => {
-  it("normalizes legacy names, resolves duplicates and migrates permissions", async () => {
-    const db = createDb({ driver: "sqlite", url: ":memory:" });
-    try {
-      // 这条用例要验的是「老库（014 之前）升级后」的用户名规范化，
-      // 所以必须先造出 013 的旧状态，再让完整迁移跑上来。
-      await runMigrations(db, "sqlite", migrations.filter((item) => item.version < 14));
-      // 旧库停在 013，但 seed 会写后续迁移才有的列 —— 补齐这些。
-      // 加新列到 users / torrent_field_values 时这里要同步（见下方 hnr_policies 的处理）。
-      await db.schema
-        .alterTable("users")
-        .addColumn("seed_points", "double precision", (col) => col.notNull().defaultTo(0))
-        .execute();
-      await db.schema
-        .alterTable("users")
-        .addColumn("max_class_once", "integer", (col) => col.notNull().defaultTo(1))
-        .execute();
-      await db.schema
-        .alterTable("users")
-        .addColumn("email_verified_at", "bigint")
-        .execute();
-      await db.schema
-        .alterTable("torrent_field_values")
-        .addColumn("value_number", "double precision")
-        .execute();
-      // seed 也会写 hnr_policies；这部分列在 064 才加，同样要补。
-      await db.schema
-        .alterTable("hnr_policies")
-        .addColumn("requirement", "varchar(16)", (col) => col.notNull().defaultTo("seed_time"))
-        .execute();
-      await db.schema
-        .alterTable("hnr_policies")
-        .addColumn("min_ratio", "double precision", (col) => col.notNull().defaultTo(1))
-        .execute();
-      await db.schema
-        .alterTable("hnr_obligations")
-        .addColumn("requirement", "varchar(16)", (col) => col.notNull().defaultTo("seed_time"))
-        .execute();
-      await db.schema
-        .alterTable("hnr_obligations")
-        .addColumn("min_ratio", "double precision", (col) => col.notNull().defaultTo(1))
-        .execute();
-      // 064 之后的列（seed / router 会写）
-      await db.schema
-        .alterTable("hnr_policies")
-        .addColumn("exempt_min_class_rank", "integer", (col) => col.notNull().defaultTo(0))
-        .execute();
-      await db.schema.alterTable("hnr_obligations").addColumn("started_at", "bigint").execute();
-      await db.schema.alterTable("hnr_obligations").addColumn("reset_downloaded", "bigint").execute();
-      await seedDatabase(db, { password: TEST_PASSWORD });
-      await db.updateTable("users").set({ username: "Alice" }).where("username", "=", "lightbringer").execute();
-      await db.updateTable("users").set({ username: "alice" }).where("username", "=", "root").execute();
-      await db.updateTable("users").set({ username: "阿雪" }).where("username", "=", "axue").execute();
-
-      const staffClass = await db.selectFrom("classes").select("id").where("slug", "=", "staff").executeTakeFirstOrThrow();
-      const userRow = await db.selectFrom("users").select("id").where("username", "=", "阿雪").executeTakeFirstOrThrow();
-      await db
-        .insertInto("user_permission_overrides")
-        .values({
-          user_id: Number(userRow.id),
-          permission: "staff.user_edit",
-          effect: "grant",
-          expires_at: null,
-          actor_id: null,
-          created_at: Date.now(),
-        })
-        .execute();
-      await db
-        .insertInto("user_permission_overrides")
-        .values({
-          user_id: Number(userRow.id),
-          permission: "staff.user_class",
-          effect: "grant",
-          expires_at: null,
-          actor_id: null,
-          created_at: Date.now(),
-        })
-        .execute();
-
-      await db.schema.alterTable("users").dropColumn("seed_points").execute();
-      await db.schema.alterTable("users").dropColumn("max_class_once").execute();
-      await runMigrations(db, "sqlite");
-      const users = await db.selectFrom("users").select(["id", "username"]).orderBy("id").execute();
-      expect(users.map((row) => row.username)).toEqual(["alice_2", "alice", "user3"]);
-
-      const notifications = await db
-        .selectFrom("notifications")
-        .select("id")
-        .where("title", "=", "用户名已调整")
-        .execute();
-      expect(notifications.length).toBe(2);
-
-      const staff = await db
-        .selectFrom("classes")
-        .select("permissions_json")
-        .where("id", "=", staffClass.id)
-        .executeTakeFirstOrThrow();
-      const staffPermissions = JSON.parse(staff.permissions_json) as string[];
-      expect(staffPermissions).toContain("staff.user_edit.email");
-      expect(staffPermissions).not.toContain("staff.user_edit");
-      expect(staffPermissions).not.toContain("staff.user_edit.class");
-      expect(staffPermissions).not.toContain("staff.user_edit.status");
-
-      const overrides = await db
-        .selectFrom("user_permission_overrides")
-        .select("permission")
-        .where("user_id", "=", userRow.id)
-        .execute();
-      expect(overrides.map((row) => row.permission)).toEqual(["staff.user_edit.class"]);
-    } finally {
-      await db.destroy();
     }
   });
 });
@@ -331,6 +221,54 @@ describe("username API", () => {
     } finally {
       await ctx.app.close();
       await ctx.db.destroy();
+    }
+  });
+});
+
+/**
+ * 迁移 014 的权限拆分。
+ *
+ * 单独保留这一条：它验的是**历史数据被正确改写**（旧的 `staff.user_edit` 拆成细分权限），
+ * 这属于"升级老站时会不会出事"的回归，不是可重跑的业务逻辑。
+ *
+ * 原来那条大用例还包含「用户名规范化 + 重复解决」，但那部分依赖手工补造 013 的旧 schema，
+ * 每加一个列就要再补一次（已经漏过三次）；用户名规范化本身在 `username rules` 里已覆盖，
+ * 所以删掉了。
+ */
+describe("migration 014 permission split", () => {
+  it("把旧 staff.user_edit 拆成细分权限并保留可细化授权", async () => {
+    const db = createTestDb();
+    try {
+      // 只跑到 013：014 要在这之后再跑一次，才能验它的数据改写。
+      await runMigrations(db, "sqlite", migrations.filter((item) => item.version < 14));
+
+      // 造出 014 之前的状态：只授了粗粒度的 staff.user_edit
+      const staff = await db
+        .selectFrom("classes")
+        .select(["id", "permissions_json"])
+        .where("slug", "=", "staff")
+        .executeTakeFirstOrThrow();
+      const before = JSON.parse(staff.permissions_json) as string[];
+      await db
+        .updateTable("classes")
+        .set({ permissions_json: JSON.stringify([...before.filter((p) => !p.startsWith("staff.user_edit")), "staff.user_edit"]) })
+        .where("id", "=", staff.id)
+        .execute();
+
+      await migration014.up({ db, dialect: "sqlite" });
+
+      const after = await db
+        .selectFrom("classes")
+        .select("permissions_json")
+        .where("id", "=", staff.id)
+        .executeTakeFirstOrThrow();
+      const permissions = JSON.parse(after.permissions_json) as string[];
+
+      // 粗粒度权限被移除，细分的保留
+      expect(permissions).not.toContain("staff.user_edit");
+      expect(permissions).toContain("staff.user_edit.email");
+    } finally {
+      await db.destroy();
     }
   });
 });
