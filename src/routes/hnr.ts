@@ -11,11 +11,17 @@ import {
   hnrRevokeBulkResponse,
   myHnrResponse,
   updateHnrPolicyBody,
+  autoRulesResponse,
+  createAutoRuleBody,
+  updateAutoRuleBody,
+  autoRuleRunResponse,
 } from "@kyokkou/contracts";
 import type { Db } from "../db/db.js";
 import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { HttpProblem, notFound } from "../lib/problem.js";
 import { parseOrThrow } from "../lib/validate.js";
+import { loadSettings } from "../lib/settings.js";
+import { listAutoRules, runAutoRules } from "../lib/auto-rules.js";
 import {
   listHnrObligations,
   listHnrPolicies,
@@ -66,8 +72,10 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
 
     app.get(`${API_PREFIX}/staff/hnr/policies`, async (request) => {
       requireUsers(request);
-      const items = await listHnrPolicies(db);
+      const [items, settings] = await Promise.all([listHnrPolicies(db), loadSettings(db)]);
       return hnrPoliciesResponse.parse({
+        global_enabled: settings.hnr.enabled,
+        allow_new_policies: settings.hnr.allow_new_policies,
         items: items.map((item) => ({
           id: item.id,
           section_id: item.section_id,
@@ -80,6 +88,9 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
           deadline_days: item.deadline_days,
           exempt_users: item.exempt_users,
           exempt_classes: item.exempt_classes,
+          requirement: item.requirement,
+          min_ratio: item.min_ratio,
+          exempt_min_class_rank: item.exempt_min_class_rank,
         })),
       });
     });
@@ -98,6 +109,9 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
         deadlineDays: body.deadline_days,
         exemptUserIds: body.exempt_user_ids,
         exemptClassSlugs: body.exempt_class_slugs,
+        requirement: body.requirement,
+        minRatio: body.min_ratio,
+        exemptMinClassRank: body.exempt_min_class_rank,
       });
 
       await db
@@ -115,6 +129,9 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
             deadline_days: body.deadline_days,
             exempt_users: body.exempt_user_ids,
             exempt_classes: body.exempt_class_slugs,
+            requirement: body.requirement,
+            min_ratio: body.min_ratio,
+            exempt_min_class_rank: body.exempt_min_class_rank,
           }),
           ip: request.ip,
           created_at: Date.now(),
@@ -229,6 +246,93 @@ export function hnrRoutes(deps: { db: Db }): FastifyPluginAsync {
       });
 
       return hnrRevokeBulkResponse.parse({ revoked: result.revoked, skipped: result.skipped });
+    });
+
+    /* ---------------- 自动化规则 ---------------- */
+
+    app.get(`${API_PREFIX}/staff/auto-rules`, async (request) => {
+      requireUsers(request);
+      return autoRulesResponse.parse({ items: await listAutoRules(db) });
+    });
+
+    app.post(`${API_PREFIX}/staff/auto-rules`, async (request, reply) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const body = parseOrThrow(createAutoRuleBody, request.body ?? {});
+
+      const now = Date.now();
+      const inserted = await db
+        .insertInto("auto_rules")
+        .values({
+          name: body.name.trim(),
+          kind: body.kind,
+          params_json: JSON.stringify(body.params),
+          enabled: body.enabled ? 1 : 0,
+          created_at: now,
+          updated_at: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      return reply.status(201).send({ ok: true, id: Number(inserted.id) });
+    });
+
+    app.put(`${API_PREFIX}/staff/auto-rules/:id`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("rule_not_found", "规则不存在");
+
+      const body = parseOrThrow(updateAutoRuleBody, request.body ?? {});
+      const values: Record<string, unknown> = { updated_at: Date.now() };
+      if (body.name !== undefined) values.name = body.name.trim();
+      if (body.params !== undefined) values.params_json = JSON.stringify(body.params);
+      if (body.enabled !== undefined) values.enabled = body.enabled ? 1 : 0;
+
+      const updated = await db.updateTable("auto_rules").set(values).where("id", "=", id).executeTakeFirst();
+      if (Number(updated.numUpdatedRows ?? 0) === 0) throw notFound("rule_not_found", "规则不存在");
+
+      return { ok: true };
+    });
+
+    app.delete(`${API_PREFIX}/staff/auto-rules/:id`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) throw notFound("rule_not_found", "规则不存在");
+      await db.deleteFrom("auto_rules").where("id", "=", id).execute();
+      return { ok: true };
+    });
+
+    /** 手动跑一次所有启用的规则（改完参数想立刻看效果）。 */
+    app.post(`${API_PREFIX}/staff/auto-rules/run`, async (request) => {
+      const auth = requireSettings(request);
+      assertCsrf(request, auth.session);
+
+      const results = await runAutoRules(db);
+      await db
+        .insertInto("audit_logs")
+        .values({
+          actor_id: Number(auth.user.id),
+          action: "auto_rules.run",
+          target_type: "auto_rules",
+          target_id: "batch",
+          detail_json: JSON.stringify(results),
+          ip: request.ip,
+          created_at: Date.now(),
+        })
+        .execute();
+
+      // 契约里的字段是 snake_case；这里做一次映射，别把 dryRun 直接丢给 zod。
+      return autoRuleRunResponse.parse({
+        ok: true,
+        results: results.map((item) => ({
+          rule: item.rule,
+          acted: item.acted,
+          skipped: item.skipped,
+          dry_run: item.dryRun,
+        })),
+      });
     });
 
     /** 手动跑一次结算，方便运营改完策略后立刻看到结果。 */

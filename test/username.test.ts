@@ -107,8 +107,11 @@ describe("username migration", () => {
   it("normalizes legacy names, resolves duplicates and migrates permissions", async () => {
     const db = createDb({ driver: "sqlite", url: ":memory:" });
     try {
+      // 这条用例要验的是「老库（014 之前）升级后」的用户名规范化，
+      // 所以必须先造出 013 的旧状态，再让完整迁移跑上来。
       await runMigrations(db, "sqlite", migrations.filter((item) => item.version < 14));
-      // 旧库测试只跑到 013，但 seed 会写入后续迁移新增的列。
+      // 旧库停在 013，但 seed 会写后续迁移才有的列 —— 补齐这些。
+      // 加新列到 users / torrent_field_values 时这里要同步（见下方 hnr_policies 的处理）。
       await db.schema
         .alterTable("users")
         .addColumn("seed_points", "double precision", (col) => col.notNull().defaultTo(0))
@@ -125,6 +128,30 @@ describe("username migration", () => {
         .alterTable("torrent_field_values")
         .addColumn("value_number", "double precision")
         .execute();
+      // seed 也会写 hnr_policies；这部分列在 064 才加，同样要补。
+      await db.schema
+        .alterTable("hnr_policies")
+        .addColumn("requirement", "varchar(16)", (col) => col.notNull().defaultTo("seed_time"))
+        .execute();
+      await db.schema
+        .alterTable("hnr_policies")
+        .addColumn("min_ratio", "double precision", (col) => col.notNull().defaultTo(1))
+        .execute();
+      await db.schema
+        .alterTable("hnr_obligations")
+        .addColumn("requirement", "varchar(16)", (col) => col.notNull().defaultTo("seed_time"))
+        .execute();
+      await db.schema
+        .alterTable("hnr_obligations")
+        .addColumn("min_ratio", "double precision", (col) => col.notNull().defaultTo(1))
+        .execute();
+      // 064 之后的列（seed / router 会写）
+      await db.schema
+        .alterTable("hnr_policies")
+        .addColumn("exempt_min_class_rank", "integer", (col) => col.notNull().defaultTo(0))
+        .execute();
+      await db.schema.alterTable("hnr_obligations").addColumn("started_at", "bigint").execute();
+      await db.schema.alterTable("hnr_obligations").addColumn("reset_downloaded", "bigint").execute();
       await seedDatabase(db, { password: TEST_PASSWORD });
       await db.updateTable("users").set({ username: "Alice" }).where("username", "=", "lightbringer").execute();
       await db.updateTable("users").set({ username: "alice" }).where("username", "=", "root").execute();

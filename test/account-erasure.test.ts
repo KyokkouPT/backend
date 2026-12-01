@@ -106,7 +106,8 @@ describe("account retention and anonymization", () => {
     if (!torrent) throw new Error("no unreported torrent fixture");
     await ctx.db.updateTable("torrents").set({ uploader_id: userId }).where("id", "=", torrent.id).execute();
     await ctx.db.insertInto("hnr_obligations").values({ user_id: userId, torrent_id: Number(torrent.id), policy_id: null, required_seconds: 100, seeded_seconds: 10,
-      deadline_at: now + DAY, status: "inspecting", resolved_at: null, created_at: now }).execute();
+      deadline_at: now + DAY, status: "inspecting", resolved_at: null, created_at: now,
+      requirement: "seed_time", min_ratio: 1 }).execute();
     const obligations = await ctx.db.selectFrom("hnr_obligations").selectAll().where("user_id", "=", userId).execute();
     const downloadToken = signDownHash("test-session-secret-at-least-32-bytes-long", original.passkey, userId, Number(torrent.id));
     await createSession(ctx.db, userId, { ip: "192.0.2.1" });

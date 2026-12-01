@@ -183,6 +183,10 @@ export async function recordAnnounce(
       downloaded: nextDownloaded,
       seededSecondsDelta: seedtimeDelta,
       isSeeding: input.left === 0,
+      // H&R 从「下载完成」起算：本次是否刚好完成。
+      completedNow,
+      // 种子级覆盖（inherit / on / off）。
+      torrentHr: String(input.torrent.hr ?? "inherit"),
     });
   });
 }

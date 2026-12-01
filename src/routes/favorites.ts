@@ -233,6 +233,9 @@ function placeholderSummary(row: {
     tags: [],
     meta: {},
     zero_bonus: false,
+    // 已下架的种子不参与任何考核，标记为不考核。
+    hnr: false,
+    hnr_mode: "inherit",
     pin_level: 0,
     pin_note: null,
     anonymous: false,

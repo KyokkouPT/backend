@@ -203,6 +203,9 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
 
       let promo = fields.promo && PROMO_VALUES.has(fields.promo) ? fields.promo : "none";
       const zeroBonus = fields.zero_bonus === "true" || fields.zero_bonus === "1";
+      // 发布者自选这颗种子是否受 H&R 考核：inherit / on / off。
+      const hrMode =
+        fields.hr === "on" || fields.hr === "off" ? fields.hr : "inherit";
       const name = (fields.name?.trim() || parsed.name).slice(0, 255);
       const description = fields.description?.trim() ? fields.description.trim() : null;
 
@@ -244,6 +247,7 @@ export function torrentRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
           promo,
           promo_source: promoSource,
           zero_bonus: zeroBonus ? 1 : 0,
+          hr: hrMode,
           seeders: 0,
           leechers: 0,
           completed: 0,

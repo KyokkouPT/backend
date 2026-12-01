@@ -292,6 +292,13 @@ export interface TorrentsTable {
   hot_source: Generated<string>;
   /** 死种标记时间；null 表示正常。 */
   dead_at: number | null;
+  /**
+   * H&R 种子级覆盖：
+   * - `inherit`：跟随分区/全局策略（默认）
+   * - `on`：强制开启
+   * - `off`：强制关闭
+   */
+  hr: Generated<string>;
   seeders: number;
   leechers: number;
   completed: number;
@@ -506,6 +513,8 @@ export interface SnatchesTable {
   completed_at: number | null;
 }
 
+export type HnrRequirement = "seed_time" | "ratio" | "both";
+
 export interface HnrPoliciesTable {
   id: Generated<number>;
   section_id: number | null;
@@ -515,6 +524,12 @@ export interface HnrPoliciesTable {
   seed_seconds: number;
   deadline_days: number;
   exempt_json: string | null;
+  /** 达标模式：seed_time / ratio / both。 */
+  requirement: string;
+  /** 分享率门槛（按该种子的 snatch 累计计算）。 */
+  min_ratio: number;
+  /** 等级线豁免：rank >= 该值的用户不产生义务；0 = 不启用。 */
+  exempt_min_class_rank: number;
   created_at: number;
 }
 
@@ -533,6 +548,17 @@ export interface HnrObligationsTable {
   pardoned_by: number | null;
   /** 豁免理由（必填）。 */
   pardon_reason: string | null;
+  /** 创建义务时的达标模式快照（改策略不追溯）。 */
+  requirement: string;
+  /** 创建义务时的分享率门槛快照。 */
+  min_ratio: number;
+  /**
+   * 作废时的累计下载量基线（仅 `voided` 有值）。
+   * 之后 `downloaded` 超过它且新增量过门槛时，这条义务会被重置为 inspecting。
+   */
+  reset_downloaded: number | null;
+  /** 考核起点（下载完成时间）。历史数据可能为 null。 */
+  started_at: number | null;
 }
 
 export interface BonusLedgerTable {
@@ -648,6 +674,17 @@ export interface LegacyPasswordsTable {
   secret_hex: string;
   passhash: string;
   created_at: number;
+}
+
+export interface AutoRulesTable {
+  id: Generated<number>;
+  name: string;
+  /** hnr_ban（已实现）；class_demote / notify / warn 预留。 */
+  kind: string;
+  params_json: string;
+  enabled: number;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface ClaimsTable {
@@ -993,6 +1030,7 @@ export interface Database {
   client_rules: ClientRulesTable;
   speed_tiers: SpeedTiersTable;
   claims: ClaimsTable;
+  auto_rules: AutoRulesTable;
   legacy_passwords: LegacyPasswordsTable;
   user_preferences: UserPreferencesTable;
   twofa_recovery_codes: TwofaRecoveryCodesTable;

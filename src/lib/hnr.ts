@@ -1,8 +1,80 @@
 import type { Kysely, Transaction } from "kysely";
 import { HttpProblem } from "./problem.js";
+import { evaluateHnrVerdict, needsTrafficStats, normalizeHnrRequirement } from "./hnr-verdict.js";
 import type { Database } from "../db/types.js";
 
 type DbLike = Kysely<Database> | Transaction<Database>;
+
+/**
+ * 全站 H&R 开关。
+ *
+ * 存在 `site_settings` 的 `hnr` 组里。这里直接读库而不是走 loadSettings：
+ * `evaluateHnr` 在 announce 的事务里执行，不该为了一个布尔值去解析整份设置。
+ * 缺键时按 **开启** 处理（保持历史行为，升级不改变现状）。
+ */
+export async function loadHnrEnabled(db: DbLike): Promise<boolean> {
+  const row = await db
+    .selectFrom("site_settings")
+    .select("value_json")
+    .where("key", "=", "hnr")
+    .executeTakeFirst();
+  if (!row) return true;
+  try {
+    const parsed: unknown = JSON.parse(row.value_json);
+    if (typeof parsed !== "object" || parsed === null) return true;
+    const enabled = (parsed as { enabled?: unknown }).enabled;
+    return enabled === undefined ? true : enabled === true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * 全站关闭 H&R 时，把未结束的义务批量作废。
+ *
+ * 只处理 `inspecting`：
+ * - `reached` 已经是好结果，没必要抹掉；
+ * - `unreached` / `pardoned` 是已定案的历史，抹掉会丢失处罚记录。
+ *
+ * 用独立状态 `voided` 而不是复用 `pardoned`：豁免是"站务认定不该罚"，
+ * 作废是"这条规则不再生效"——两者语义不同，混在一起会让审计说不清。
+ */
+export async function voidOpenHnrObligations(
+  db: Kysely<Database>,
+  now = Date.now(),
+): Promise<number> {
+  // 逐条处理：要把每条义务当时的 snatch.downloaded 记成基线，
+  // 之后用户重新下载时才能判断"新增了多少"。
+  const rows = await db
+    .selectFrom("hnr_obligations")
+    .select(["id", "user_id", "torrent_id"])
+    .where("status", "=", "inspecting")
+    .execute();
+
+  let changed = 0;
+  for (const row of rows) {
+    const snatch = await db
+      .selectFrom("snatches")
+      .select("downloaded")
+      .where("user_id", "=", row.user_id)
+      .where("torrent_id", "=", row.torrent_id)
+      .executeTakeFirst();
+
+    const result = await db
+      .updateTable("hnr_obligations")
+      .set({
+        status: "voided",
+        resolved_at: now,
+        reset_downloaded: Number(snatch?.downloaded ?? 0),
+      })
+      .where("id", "=", row.id)
+      .where("status", "=", "inspecting")
+      .executeTakeFirst();
+
+    changed += Number(result.numUpdatedRows ?? 0);
+  }
+  return changed;
+}
 
 /** 分区策略优先，其次全局（section_id 为 null）。 */
 export async function loadHnrPolicy(db: DbLike, sectionId: number | null) {
@@ -112,18 +184,28 @@ export async function isHnrExempt(
   db: DbLike,
   exemptions: HnrExemptions,
   userId: number,
+  /** 等级线豁免门槛；0 = 不启用。 */
+  minClassRank = 0,
 ): Promise<boolean> {
   if (exemptions.users.includes(userId)) return true;
 
   const user = await db
     .selectFrom("users")
     .leftJoin("classes", "classes.id", "users.class_id")
-    .select(["users.class_id as class_id", "classes.slug as class_slug", "classes.exempt_hr as exempt_hr"])
+    .select([
+      "users.class_id as class_id",
+      "classes.slug as class_slug",
+      "classes.exempt_hr as exempt_hr",
+      "classes.rank as class_rank",
+    ])
     .where("users.id", "=", userId)
     .executeTakeFirst();
 
   if (!user) return false;
   if (Number(user.exempt_hr ?? 0) === 1) return true;
+
+  // 等级线：rank 达到阈值的用户永不产生义务（等级表改了也自动跟随）。
+  if (minClassRank > 0 && Number(user.class_rank ?? 0) >= minClassRank) return true;
 
   // class_id 为 null 的用户属于默认等级（与登录时 loadClassBySlug(db,"user") 一致）。
   const slug = user.class_slug ?? (user.class_id === null ? "user" : null);
@@ -146,12 +228,41 @@ export async function evaluateHnr(
     downloaded: number;
     seededSecondsDelta: number;
     isSeeding: boolean;
+    /**
+     * 本次 announce 是否是「刚下载完成」。
+     * H&R 从**完成时**起算，不是达到下载门槛时。
+     */
+    completedNow: boolean;
+    /** 种子级覆盖：inherit | on | off（来自 `torrents.hr`）。 */
+    torrentHr: string;
   },
 ): Promise<void> {
+  const now = Date.now();
+
+  // 总开关关闭 => 既不建新义务，也把进行中的作废。
+  if (!(await loadHnrEnabled(db))) {
+    // 关闭后不仅不建新义务，正在考察中的也一并作废（用户要求"自动作废"）。
+    // 这里逐条兜底：即使有人漏了批量作废（比如直接改库），announce 也不会继续累计。
+    await db
+      .updateTable("hnr_obligations")
+      .set({ status: "voided", resolved_at: now, reset_downloaded: input.downloaded })
+      .where("user_id", "=", input.userId)
+      .where("torrent_id", "=", input.torrentId)
+      .where("status", "=", "inspecting")
+      .execute();
+    return;
+  }
+
   const policy = await loadHnrPolicy(db, input.sectionId);
   if (!policy) return;
 
-  const now = Date.now();
+  /**
+   * 种子级覆盖优先于分区策略：
+   * - `off`：这颗种子永远不做 H&R（发布者明确不想追责）；
+   * - `on`：即使分区策略关闭，这颗种子也做（发布者主动要求保护）；
+   * - `inherit`：跟随分区/全局策略。
+   */
+  if (input.torrentHr === "off") return;
 
   // 豁免只影响「要不要新建义务」；已有义务照常结算，
   // 不因为加了个豁免名单就让历史处罚消失（改配置不追溯）。
@@ -164,12 +275,74 @@ export async function evaluateHnr(
     .executeTakeFirst();
 
   if (existing) {
-    if (existing.status !== "inspecting") return;
+    /**
+     * 作废后重新下载：这是「作废不能变成免死金牌」的关键分支。
+     *
+     * 判断依据是**下载量增量**，不是"再 announce 一次"：
+     * - 作废时记下 `reset_downloaded`；
+     * - 之后 `downloaded - reset_downloaded` 达到触发门槛 → 说明用户确实重新下载了，
+     *   把同一行重置为 inspecting（清零做种、重新给考察期、按当前策略重新快照）；
+     * - 没超过门槛就保持 voided，不因为普通做种 announce 就复活。
+     */
+    /**
+     * 终态（已达标 / 未达标 / 已豁免 / 已作废）之后重新下载：
+     * 从**新一轮的 0** 算起，下载量再攒够门槛才重新开始记 H&R。
+     *
+     * 判断依据是**下载量增量**，不是"再 announce 一次"：
+     * - 终态时记下了 `reset_downloaded` 基线；
+     * - `downloaded - reset_downloaded` 达到触发门槛 → 说明用户确实重新下载了；
+     * - 没到门槛就保持终态，不因为普通做种 announce 就复活。
+     *
+     * 进行中（inspecting）不走这里 —— 那种情况要**继续累计**做种时长，不能重置。
+     */
+    if (existing.status !== "inspecting") {
+      const baseline = Number(existing.reset_downloaded ?? 0);
+      const reDownloaded = input.downloaded - baseline;
+      const threshold = hnrDownloadThreshold(policy, input.torrentSize);
+      if (reDownloaded <= 0 || reDownloaded < threshold) return;
+
+      await db
+        .updateTable("hnr_obligations")
+        .set({
+          status: "inspecting",
+          // 新一轮：做种秒数清零，重新给满考察期。
+          seeded_seconds: 0,
+          deadline_at: now + Number(policy.deadline_days) * 86_400_000,
+          resolved_at: null,
+          // 基线清空：这一轮结束后会再写新的。
+          reset_downloaded: null,
+          policy_id: Number(policy.id),
+          required_seconds: Number(policy.seed_seconds),
+          requirement: normalizeHnrRequirement(policy.requirement),
+          min_ratio: Math.max(0, Number(policy.min_ratio)),
+          // 旧的豁免/撤销留痕不再适用。
+          pardoned_by: null,
+          pardon_reason: null,
+        })
+        .where("id", "=", existing.id)
+        .where("status", "!=", "inspecting")
+        .execute();
+      return;
+    }
 
     const seeded = Number(existing.seeded_seconds) + (input.isSeeding ? input.seededSecondsDelta : 0);
-    const reached = seeded >= Number(existing.required_seconds);
-    const expired = !reached && Number(existing.deadline_at) <= now;
-    const status = reached ? "reached" : expired ? "unreached" : "inspecting";
+
+    // 分享率维度需要这颗种子的流量；只在模式需要时才查。
+    const traffic = needsTrafficStats(existing.requirement)
+      ? await loadSnatchTraffic(db, input.userId, input.torrentId)
+      : { uploaded: 0, downloaded: 0 };
+
+    const verdict = evaluateHnrVerdict({
+      requirement: existing.requirement,
+      requiredSeconds: Number(existing.required_seconds),
+      seededSeconds: seeded,
+      minRatio: Number(existing.min_ratio),
+      uploaded: traffic.uploaded,
+      downloaded: traffic.downloaded,
+    });
+
+    const expired = !verdict.reached && Number(existing.deadline_at) <= now;
+    const status = verdict.reached ? "reached" : expired ? "unreached" : "inspecting";
 
     if (seeded !== Number(existing.seeded_seconds) || status !== existing.status) {
       await db
@@ -178,6 +351,8 @@ export async function evaluateHnr(
           seeded_seconds: seeded,
           status,
           resolved_at: status === "inspecting" ? null : now,
+          // 进入终态时记下下载基线：用户之后重新下载时从这里重新算起。
+          ...(status === "inspecting" ? {} : { reset_downloaded: input.downloaded }),
         })
         .where("id", "=", existing.id)
         .execute();
@@ -185,9 +360,16 @@ export async function evaluateHnr(
     return;
   }
 
+  /**
+   * 起算条件：**这次 announce 刚完成下载**。
+   * 以前是"下载量达门槛就建义务"，会出现"没下完就开始计做种时长"的错位；
+   * 现在改成完成才起算，与常见 PT 站一致。
+   */
+  if (!input.completedNow) return;
+
   const threshold = hnrDownloadThreshold(policy, input.torrentSize);
   if (input.downloaded < threshold) return;
-  if (await isHnrExempt(db, exemptions, input.userId)) return;
+  if (await isHnrExempt(db, exemptions, input.userId, Number(policy.exempt_min_class_rank))) return;
 
   await db
     .insertInto("hnr_obligations")
@@ -196,11 +378,17 @@ export async function evaluateHnr(
       torrent_id: input.torrentId,
       policy_id: Number(policy.id),
       required_seconds: Number(policy.seed_seconds),
-      seeded_seconds: 0,
+      // 触发创建的那一次 announce 也可能带着做种增量，不能丢：
+      // 否则"先下完、下一次 announce 才算做种"，用户会少算一个周期的时长（已踩）。
+      seeded_seconds: input.isSeeding ? Math.max(0, input.seededSecondsDelta) : 0,
       deadline_at: now + Number(policy.deadline_days) * 86_400_000,
       status: "inspecting",
       resolved_at: null,
       created_at: now,
+      started_at: now,
+      // 快照：之后改策略不影响这条义务的判定标准。
+      requirement: policy.requirement,
+      min_ratio: Number(policy.min_ratio),
     })
     .execute();
 }
@@ -216,19 +404,79 @@ export async function settleHnr(db: Kysely<Database>): Promise<number> {
 
   let changed = 0;
   for (const row of rows) {
-    const reached = Number(row.seeded_seconds) >= Number(row.required_seconds);
-    const expired = !reached && Number(row.deadline_at) <= now;
-    if (!reached && !expired) continue;
+    const traffic = needsTrafficStats(row.requirement)
+      ? await loadSnatchTraffic(db, Number(row.user_id), Number(row.torrent_id))
+      : { uploaded: 0, downloaded: 0 };
+
+    const verdict = evaluateHnrVerdict({
+      requirement: row.requirement,
+      requiredSeconds: Number(row.required_seconds),
+      seededSeconds: Number(row.seeded_seconds),
+      minRatio: Number(row.min_ratio),
+      uploaded: traffic.uploaded,
+      downloaded: traffic.downloaded,
+    });
+
+    const expired = !verdict.reached && Number(row.deadline_at) <= now;
+    if (!verdict.reached && !expired) continue;
+
+    // 终态要带上下载基线，用户重新下载时才知道从哪儿重新算起。
+    const downloaded =
+      traffic.downloaded > 0
+        ? traffic.downloaded
+        : Number(
+            (
+              await db
+                .selectFrom("snatches")
+                .select("downloaded")
+                .where("user_id", "=", row.user_id)
+                .where("torrent_id", "=", row.torrent_id)
+                .executeTakeFirst()
+            )?.downloaded ?? 0,
+          );
 
     await db
       .updateTable("hnr_obligations")
-      .set({ status: reached ? "reached" : "unreached", resolved_at: now })
+      .set({
+        status: verdict.reached ? "reached" : "unreached",
+        resolved_at: now,
+        reset_downloaded: downloaded,
+      })
       .where("id", "=", row.id)
       .execute();
     changed += 1;
+
+    // 未达标时通知用户（站内信 + 首页提示）；达标不必打扰。
+    if (!verdict.reached) {
+      const torrent = await db
+        .selectFrom("torrents")
+        .select("name")
+        .where("id", "=", row.torrent_id)
+        .executeTakeFirst();
+      await notifyHnrUnreached(db, {
+        userId: Number(row.user_id),
+        torrentId: Number(row.torrent_id),
+        torrentName: torrent?.name ?? `#${String(row.torrent_id)}`,
+      });
+    }
   }
 
   return changed;
+}
+
+/** 读该种子的累计上传/下载（分享率判定用）。没有 snatch 记录时返回 0/0。 */
+async function loadSnatchTraffic(
+  db: DbLike,
+  userId: number,
+  torrentId: number,
+): Promise<{ uploaded: number; downloaded: number }> {
+  const row = await db
+    .selectFrom("snatches")
+    .select(["uploaded", "downloaded"])
+    .where("user_id", "=", userId)
+    .where("torrent_id", "=", torrentId)
+    .executeTakeFirst();
+  return { uploaded: Number(row?.uploaded ?? 0), downloaded: Number(row?.downloaded ?? 0) };
 }
 
 /* ============================ 站务运营 ============================ */
@@ -247,6 +495,9 @@ export async function listHnrPolicies(
     min_download: number;
     seed_seconds: number;
     deadline_days: number;
+    requirement: string;
+    min_ratio: number;
+    exempt_min_class_rank: number;
     /** 豁免用户（已解析用户名；用户被删时 username 为 null） */
     exempt_users: { id: number; username: string | null }[];
     /** 豁免等级（已解析等级名；slug 不存在时 name 为 null） */
@@ -266,6 +517,9 @@ export async function listHnrPolicies(
       "p.min_download as min_download",
       "p.seed_seconds as seed_seconds",
       "p.deadline_days as deadline_days",
+      "p.requirement as requirement",
+      "p.min_ratio as min_ratio",
+      "p.exempt_min_class_rank as exempt_min_class_rank",
       "p.exempt_json as exempt_json",
     ])
     .orderBy("p.section_id", "asc")
@@ -291,6 +545,9 @@ export async function listHnrPolicies(
       min_download: Number(row.min_download),
       seed_seconds: Number(row.seed_seconds),
       deadline_days: Number(row.deadline_days),
+      requirement: row.requirement,
+      min_ratio: Number(row.min_ratio),
+      exempt_min_class_rank: Number(row.exempt_min_class_rank),
       exempt_users: exemptions.users.map((id) => ({ id, username: usernameOf.get(id) ?? null })),
       exempt_classes: exemptions.classes.map((slug) => ({ slug, name: classNameOf.get(slug) ?? null })),
     };
@@ -314,6 +571,12 @@ export async function saveHnrPolicy(
     deadlineDays: number;
     exemptUserIds: number[];
     exemptClassSlugs: string[];
+    /** 达标模式：seed_time / ratio / both。 */
+    requirement: string;
+    /** 分享率门槛。 */
+    minRatio: number;
+    /** 等级线豁免：rank >= 该值的用户不产生义务；0 = 不启用。 */
+    exemptMinClassRank?: number;
   },
 ): Promise<{ sectionId: number | null }> {
   let sectionId: number | null = null;
@@ -365,6 +628,9 @@ export async function saveHnrPolicy(
     seed_seconds: input.seedSeconds,
     deadline_days: input.deadlineDays,
     exempt_json: serializeHnrExemptions({ users: userIds, classes: classSlugs }),
+    requirement: normalizeHnrRequirement(input.requirement),
+    min_ratio: Math.max(0, Number(input.minRatio)),
+    exempt_min_class_rank: Math.max(0, Math.round(input.exemptMinClassRank ?? 0)),
   };
 
   const existing =
@@ -389,6 +655,9 @@ export async function saveHnrPolicy(
         seed_seconds: values.seed_seconds,
         deadline_days: values.deadline_days,
         exempt_json: values.exempt_json,
+        requirement: values.requirement,
+        min_ratio: values.min_ratio,
+        exempt_min_class_rank: values.exempt_min_class_rank,
         created_at: Date.now(),
       })
       .execute();
@@ -397,7 +666,7 @@ export async function saveHnrPolicy(
   return { sectionId };
 }
 
-const OBLIGATION_STATUSES = new Set(["inspecting", "reached", "unreached", "pardoned"]);
+const OBLIGATION_STATUSES = new Set(["inspecting", "reached", "unreached", "pardoned", "voided"]);
 
 export type HnrObligationRow = {
   id: number;
@@ -434,7 +703,13 @@ export async function listHnrObligations(
 ): Promise<{
   items: HnrObligationRow[];
   nextCursor: number | null;
-  counts: { inspecting: number; unreached: number; reached: number; pardoned: number };
+  counts: {
+    inspecting: number;
+    unreached: number;
+    reached: number;
+    pardoned: number;
+    voided: number;
+  };
 }> {
   const limit = Math.min(200, Math.max(1, filters.limit ?? 50));
 
@@ -489,7 +764,7 @@ export async function listHnrObligations(
     .groupBy("status")
     .execute();
 
-  const counts = { inspecting: 0, unreached: 0, reached: 0, pardoned: 0 };
+  const counts = { inspecting: 0, unreached: 0, reached: 0, pardoned: 0, voided: 0 };
   for (const row of countRows) {
     if (row.status in counts) {
       counts[row.status as keyof typeof counts] = Number(row.count);
@@ -683,6 +958,35 @@ export async function revokeHnrPardon(
   }
 
   return { revoked, skipped };
+}
+
+/**
+ * 未达标通知。
+ *
+ * 用站内信（notifications）而不是私信：
+ * 私信是人与人之间的对话，H&R 是系统判定，混进收件箱会让"谁给我发的"变得混乱。
+ * 站内信带 `linkUrl`，首页和通知列表都能直接跳到 H&R 页面处理。
+ */
+async function notifyHnrUnreached(
+  db: Kysely<Database>,
+  input: { userId: number; torrentId: number; torrentName: string },
+): Promise<void> {
+  const title = input.torrentName.slice(0, 60);
+  await db
+    .insertInto("notifications")
+    .values({
+      user_id: input.userId,
+      kind: "hnr",
+      title: "H&R 考核未达标",
+      body:
+        `种子「${title}」在考察期内没有达到做种/分享率要求，已记为未达标。
+` +
+        "请在「我的 → H&R」里查看并处理，未达标数量过多会被自动处置。",
+      link_url: "/me/hnr",
+      read_at: null,
+      created_at: Date.now(),
+    })
+    .execute();
 }
 
 /** 我的 H&R 列表。 */

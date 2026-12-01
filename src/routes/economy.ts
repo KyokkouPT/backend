@@ -390,7 +390,8 @@ export function economyRoutes(deps: { db: Db; config: AppConfig }): FastifyPlugi
           const enclosure = `${link}/download?downhash=${encodeURIComponent(downhash)}`;
           return [
             "<item>",
-            `<title>${escapeXml(torrent.name)}</title>`,
+            // 带 H&R 考核的种子在标题末尾加 [HR]，方便盒子/客户端按关键词过滤。
+            `<title>${escapeXml(torrent.hnr ? `${torrent.name} [HR]` : torrent.name)}</title>`,
             `<link>${escapeXml(link)}</link>`,
             `<guid isPermaLink="false">kyokkou:t${String(torrent.id)}</guid>`,
             `<pubDate>${new Date(torrent.created_at).toUTCString()}</pubDate>`,

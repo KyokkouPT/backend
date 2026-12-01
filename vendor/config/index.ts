@@ -190,6 +190,19 @@ export const claimsSettings = z.object({
   unreached_deduct: z.number().int().min(0).max(1_000_000).default(600),
 });
 
+/**
+ * H&R 全站总开关。
+ *
+ * 关闭后**不再产生新义务**，已有义务照常结算（不追溯）。
+ * 与「每条策略的 enabled」的区别：那个是分区级的，这个是站点级，
+ * 用于紧急止血 —— 例如误配了策略导致大批用户被判未达标。
+ */
+export const hnrSettings = z.object({
+  enabled: z.boolean().default(true),
+  /** 是否允许新建策略（防止误操作把兜底策略删光）。 */
+  allow_new_policies: z.boolean().default(true),
+});
+
 export const settingsSchema = z.object({
   site: siteSettings,
   registration: registrationSettings,
@@ -213,6 +226,7 @@ export const settingsSchema = z.object({
     give_up_deduct: 400,
     unreached_deduct: 600,
   }),
+  hnr: hnrSettings.default({ enabled: true, allow_new_policies: true }),
   uploads: uploadsSettings.default({
     images_enabled: true,
     max_image_bytes: 2 * 1024 * 1024,
@@ -283,6 +297,10 @@ export const DEFAULT_SETTINGS: Settings = {
     standard_uploaded_times: 2,
     give_up_deduct: 400,
     unreached_deduct: 600,
+  },
+  hnr: {
+    enabled: true,
+    allow_new_policies: true,
   },
   uploads: {
     images_enabled: true,

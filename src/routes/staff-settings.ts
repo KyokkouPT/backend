@@ -27,6 +27,7 @@ import { assertCsrf, requireAuth } from "../auth/csrf.js";
 import { HttpProblem, conflict, notFound } from "../lib/problem.js";
 import { nextRunAt, reloadSchedulers } from "../lib/scheduler.js";
 import { loadSettings } from "../lib/settings.js";
+import { voidOpenHnrObligations } from "../lib/hnr.js";
 import { compileFormula, evaluateFormula, FormulaError, sampleFormula } from "../lib/bonus-formula.js";
 import { presetsFor } from "../lib/formula-presets.js";
 import { loadBonusContexts } from "../lib/bonus-context.js";
@@ -98,6 +99,7 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           registration: settings.registration,
           password_reset: settings.password_reset,
           tracker: settings.tracker,
+          hnr: settings.hnr,
           uploads: settings.uploads,
           claims: settings.claims,
         },
@@ -116,12 +118,28 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
         registration: { ...current.registration, ...(body.registration ?? {}) },
         password_reset: { ...current.password_reset, ...(body.password_reset ?? {}) },
         tracker: { ...current.tracker, ...(body.tracker ?? {}) },
+        hnr: { ...current.hnr, ...(body.hnr ?? {}) },
         uploads: { ...current.uploads, ...(body.uploads ?? {}) },
         claims: { ...current.claims, ...(body.claims ?? {}) },
       });
 
-      for (const key of ["site", "registration", "password_reset", "tracker", "uploads", "claims"] as const) {
+      for (const key of [
+        "site",
+        "registration",
+        "password_reset",
+        "tracker",
+        "hnr",
+        "uploads",
+        "claims",
+      ] as const) {
         if (body[key] !== undefined) await saveSetting(db, key, merged[key]);
+      }
+
+      // 从「开」切到「关」的那一刻，把进行中的义务批量作废。
+      // 只在真正发生切换时执行：否则每次保存设置都会扫一遍表。
+      let voidedObligations = 0;
+      if (current.hnr.enabled && !merged.hnr.enabled) {
+        voidedObligations = await voidOpenHnrObligations(db);
       }
 
       await db
@@ -131,7 +149,10 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           action: "settings.update",
           target_type: "settings",
           target_id: "site_settings",
-          detail_json: JSON.stringify({ keys: Object.keys(body) }),
+          detail_json: JSON.stringify({
+            keys: Object.keys(body),
+            ...(voidedObligations > 0 ? { voided_hnr_obligations: voidedObligations } : {}),
+          }),
           ip: request.ip,
           created_at: Date.now(),
         })
@@ -143,6 +164,7 @@ export function staffSettingsRoutes(deps: { db: Db }): FastifyPluginAsync {
           registration: merged.registration,
           password_reset: merged.password_reset,
           tracker: merged.tracker,
+          hnr: merged.hnr,
           uploads: merged.uploads,
           claims: merged.claims,
         },

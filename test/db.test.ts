@@ -91,6 +91,9 @@ describe("migrations", () => {
         { version: 61, name: "speed_tiers" },
         { version: 62, name: "claims" },
         { version: 63, name: "legacy_passwords" },
+        { version: 64, name: "hnr_ratio_requirement" },
+        { version: 65, name: "hnr_void_rearm" },
+        { version: 66, name: "hnr_torrent_switch" },
       ]);
 
       const users = await db.selectFrom("users").selectAll().execute();

@@ -727,6 +727,49 @@ export const claimState = z.object({
 });
 export type ClaimState = z.infer<typeof claimState>;
 
+/* ============================ 自动化规则 ============================ */
+
+export const autoRule = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  /** hnr_ban（已实现）；其它类型尚无执行器。 */
+  kind: z.string(),
+  params: z.record(z.string(), z.unknown()),
+  enabled: z.boolean(),
+});
+export type AutoRule = z.infer<typeof autoRule>;
+
+export const autoRulesResponse = z.object({ items: z.array(autoRule) });
+export type AutoRulesResponse = z.infer<typeof autoRulesResponse>;
+
+export const updateAutoRuleBody = z.object({
+  name: z.string().min(1).max(120).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateAutoRuleBody = z.infer<typeof updateAutoRuleBody>;
+
+export const createAutoRuleBody = z.object({
+  name: z.string().min(1).max(120),
+  kind: z.enum(["hnr_ban"]),
+  params: z.record(z.string(), z.unknown()).default({}),
+  enabled: z.boolean().default(false),
+});
+export type CreateAutoRuleBody = z.infer<typeof createAutoRuleBody>;
+
+export const autoRuleRunResponse = z.object({
+  ok: z.literal(true),
+  results: z.array(
+    z.object({
+      rule: z.string(),
+      acted: z.number().int(),
+      skipped: z.number().int(),
+      dry_run: z.boolean(),
+    }),
+  ),
+});
+export type AutoRuleRunResponse = z.infer<typeof autoRuleRunResponse>;
+
 /* ============================ 速度档 ============================ */
 
 /**
@@ -923,6 +966,13 @@ export const torrentSummary = z.object({
   tags: z.array(z.string()),
   meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   zero_bonus: z.boolean(),
+  /**
+   * 这颗种子是否受 H&R 考核（已把种子级覆盖与分区策略合起来算过）。
+   * 前端用它显示 HR 标记，RSS 用它加 `[HR]`。
+   */
+  hnr: z.boolean(),
+  /** 种子级覆盖原值：inherit / on / off。 */
+  hnr_mode: z.enum(["inherit", "on", "off"]),
   /** 计入实际生效的促销（含全站活动与自动规则）；`promo` 仍是单种设置值。 */
   effective_promo: effectivePromo,
   /** 0 不置顶、1 一级、2 二级；列表按 2→1→0 排序。 */
@@ -1493,6 +1543,18 @@ export const hnrPolicy = z.object({
   seed_seconds: z.number().int(),
   /** 考察期天数；超期未达标即 unreached。 */
   deadline_days: z.number().int(),
+  /**
+   * 达标模式：
+   * - `seed_time`：做种够时长即可（默认，历史行为）
+   * - `ratio`：该种子分享率达标即可
+   * - `either`：任一满足即可
+   * - `both`：两个都要满足
+   */
+  requirement: z.enum(["seed_time", "ratio", "either", "both"]),
+  /** 分享率门槛；按该种子的 snatch 累计上传/下载计算。 */
+  min_ratio: z.number(),
+  /** 等级线豁免：rank >= 该值的用户不产生义务；0 = 不启用。 */
+  exempt_min_class_rank: z.number().int(),
   /** 豁免用户（已解析用户名；用户已删除时为 null）。 */
   exempt_users: z.array(z.object({ id: z.number().int(), username: z.string().nullable() })),
   /** 豁免等级（已解析等级名；等级已不存在时为 null）。 */
@@ -1500,7 +1562,13 @@ export const hnrPolicy = z.object({
 });
 export type HnrPolicy = z.infer<typeof hnrPolicy>;
 
-export const hnrPoliciesResponse = z.object({ items: z.array(hnrPolicy) });
+export const hnrPoliciesResponse = z.object({
+  items: z.array(hnrPolicy),
+  /** 全站总开关；关闭时不再产生新义务（已有义务照常结算）。 */
+  global_enabled: z.boolean(),
+  /** 是否允许新建/修改策略。 */
+  allow_new_policies: z.boolean(),
+});
 export type HnrPoliciesResponse = z.infer<typeof hnrPoliciesResponse>;
 
 /** 保存策略：按分区 upsert，`section_slug` 为 null 表示全局。 */
@@ -1511,6 +1579,10 @@ export const updateHnrPolicyBody = z.object({
   min_download: z.number().int().min(0),
   seed_seconds: z.number().int().min(0),
   deadline_days: z.number().int().min(1).max(3650),
+  requirement: z.enum(["seed_time", "ratio", "either", "both"]).default("seed_time"),
+  min_ratio: z.number().min(0).max(1000).default(1),
+  /** 等级线豁免：rank >= 该值的用户不产生义务；0 = 不启用。 */
+  exempt_min_class_rank: z.number().int().min(0).max(10000).default(0),
   /** 豁免用户 id；不存在的 id 会被后端拒绝（不静默丢弃）。 */
   exempt_user_ids: z.array(z.number().int().positive()).max(500).default([]),
   /** 豁免等级 slug；不存在的 slug 会被后端拒绝。 */
@@ -1530,7 +1602,7 @@ export const hnrObligationItem = z.object({
   required_seconds: z.number().int(),
   seeded_seconds: z.number().int(),
   deadline_at: z.number(),
-  status: z.enum(["inspecting", "reached", "unreached", "pardoned"]),
+  status: z.enum(["inspecting", "reached", "unreached", "pardoned", "voided"]),
   resolved_at: z.number().nullable(),
   created_at: z.number(),
   pardon_reason: z.string().nullable(),
@@ -1547,6 +1619,8 @@ export const hnrObligationsResponse = z.object({
     unreached: z.number().int(),
     reached: z.number().int(),
     pardoned: z.number().int(),
+    /** 因全站关闭 H&R 而自动作废（不扣分、不计入待处理）。 */
+    voided: z.number().int(),
   }),
 });
 export type HnrObligationsResponse = z.infer<typeof hnrObligationsResponse>;
@@ -1602,7 +1676,7 @@ export const myHnrResponse = z.object({
       required_seconds: z.number().int(),
       seeded_seconds: z.number().int(),
       deadline_at: z.number(),
-      status: z.enum(["inspecting", "reached", "unreached", "pardoned"]),
+      status: z.enum(["inspecting", "reached", "unreached", "pardoned", "voided"]),
       resolved_at: z.number().nullable(),
       created_at: z.number(),
     }),
@@ -2583,6 +2657,12 @@ export const staffSettings = z.object({
     give_up_deduct: z.number().int(),
     unreached_deduct: z.number().int(),
   }),
+  hnr: z.object({
+    /** 全站总开关：关闭后不再产生新义务，已有义务照常结算。 */
+    enabled: z.boolean(),
+    /** 是否允许新建/修改策略。 */
+    allow_new_policies: z.boolean(),
+  }),
   uploads: z.object({
     /** 关闭后只挡新上传，已有图片仍可访问。 */
     images_enabled: z.boolean(),
@@ -2724,6 +2804,7 @@ export const updateStaffSettingsBody = z.object({
   }).partial().optional(),
   password_reset: staffSettings.shape.password_reset.partial().optional(),
   tracker: staffSettings.shape.tracker.partial().optional(),
+  hnr: staffSettings.shape.hnr.partial().optional(),
   uploads: staffSettings.shape.uploads.partial().optional(),
   claims: staffSettings.shape.claims.partial().optional(),
 });

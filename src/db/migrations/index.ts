@@ -62,6 +62,9 @@ import { migration060 } from "./060_client_rules.js";
 import { migration061 } from "./061_speed_tiers.js";
 import { migration062 } from "./062_claims.js";
 import { migration063 } from "./063_legacy_passwords.js";
+import { migration064 } from "./064_hnr_ratio_requirement.js";
+import { migration065 } from "./065_hnr_void_rearm.js";
+import { migration066 } from "./066_hnr_torrent_switch.js";
 
 /** 有序迁移清单；新增迁移只追加，不改历史版本。 */
 export const migrations: Migration[] = [
@@ -128,6 +131,9 @@ export const migrations: Migration[] = [
   migration061,
   migration062,
   migration063,
+  migration064,
+  migration065,
+  migration066,
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations.reduce(

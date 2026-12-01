@@ -194,6 +194,8 @@ describe("bonus shop exchange", () => {
         status: "unreached",
         resolved_at: null,
         created_at: Date.now(),
+        requirement: "seed_time",
+        min_ratio: 1,
       })
       .execute();
     const obligationRow = await ctx.db

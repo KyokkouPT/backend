@@ -14,6 +14,7 @@ import { deliverLifecycleMail } from "./lifecycle-mail.js";
 import { runAccountErasure } from "./account-erasure.js";
 import { expireRequestVotes } from "./request-votes.js";
 import { settleClaims } from "./claims.js";
+import { runAutoRules } from "./auto-rules.js";
 
 export const MIN_CRON_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -187,6 +188,12 @@ async function runJob(job: JobState): Promise<void> {
       // 认领到期结算：达标记 reached，未达标按策略扣魔力。
       const claims = await settleClaims(db, { policy: requestSettings.claims });
       if (claims.reached > 0 || claims.unreached > 0) logger?.info(claims, "claims settled");
+      // 自动化规则（默认关闭）：未达标超阈值自动封禁等。
+      for (const outcome of await runAutoRules(db)) {
+        if (outcome.acted > 0 || outcome.skipped > 0) {
+          logger?.info(outcome, "auto rule executed");
+        }
+      }
     } else if (job.key === "bonus") {
       const result = await runBonusSettlement(db, { intervalMs, triggeredBy: "cron" });
       logger?.info({ ...result, intervalMs }, "bonus settlement finished");

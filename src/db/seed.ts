@@ -694,9 +694,14 @@ export async function seedDatabase(db: Db, options: SeedOptions): Promise<SeedSu
         enabled: 1,
         include_rate: 100,
         min_download: 10 * GB,
-        seed_seconds: 72 * 3600,
-        deadline_days: 14,
+        seed_seconds: 24 * 3600,
+        deadline_days: 7,
         exempt_json: null,
+        // 默认按「做种时长」判定：与历史行为一致，也让新站一上手就是常见口径。
+        // 想要更严（做种+分享率都要）由站长在 H&R 管理里改。
+        requirement: "seed_time",
+        min_ratio: 1,
+        exempt_min_class_rank: 0,
         created_at: now,
       })
       .execute();

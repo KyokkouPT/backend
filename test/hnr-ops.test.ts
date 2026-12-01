@@ -76,6 +76,8 @@ async function insertObligation(input: {
       status: input.status,
       resolved_at: null,
       created_at: now,
+      requirement: "seed_time",
+      min_ratio: 1,
     })
     .execute();
 
@@ -120,6 +122,8 @@ describe("策略", () => {
       includeRate: 100,
       minDownload: 1024,
       seedSeconds: 7200,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [],
       deadlineDays: 7,
@@ -139,6 +143,8 @@ describe("策略", () => {
       includeRate: 100,
       minDownload: 2048,
       seedSeconds: 3600,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [],
       deadlineDays: 3,
@@ -161,6 +167,8 @@ describe("策略", () => {
         includeRate: 100,
         minDownload: 0,
         seedSeconds: 0,
+        requirement: "seed_time",
+        minRatio: 1,
         exemptUserIds: [],
         exemptClassSlugs: [],
         deadlineDays: 1,
@@ -513,6 +521,8 @@ function announceInput(userId: number, torrent: { id: number; size: number }, se
     downloaded: torrent.size,
     seededSecondsDelta: 0,
     isSeeding: false,
+    completedNow: true,
+    torrentHr: "inherit",
   };
 }
 
@@ -585,6 +595,8 @@ describe("触发门槛（完成率 + 最小下载量）", () => {
       torrentSize: torrent.size,
       seededSecondsDelta: 0,
       isSeeding: false,
+      completedNow: true,
+      torrentHr: "inherit",
     };
 
     // 下到一半：不产生
@@ -612,6 +624,8 @@ describe("触发门槛（完成率 + 最小下载量）", () => {
       downloaded: torrent.size,
       seededSecondsDelta: 0,
       isSeeding: false,
+      completedNow: true,
+      torrentHr: "inherit",
     });
 
     expect(
@@ -655,6 +669,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [user.userId],
       exemptClassSlugs: [],
     });
@@ -670,6 +686,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [],
     });
@@ -697,6 +715,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [classRow.slug],
     });
@@ -716,6 +736,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [],
     });
@@ -753,6 +775,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
         minDownload: 0,
         seedSeconds: 3600,
         deadlineDays: 1,
+        requirement: "seed_time",
+        minRatio: 1,
         exemptUserIds: [999999],
         exemptClassSlugs: [],
       }),
@@ -766,6 +790,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
         minDownload: 0,
         seedSeconds: 3600,
         deadlineDays: 1,
+        requirement: "seed_time",
+        minRatio: 1,
         exemptUserIds: [],
         exemptClassSlugs: ["no-such-class"],
       }),
@@ -783,6 +809,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [],
       exemptClassSlugs: [],
     });
@@ -798,6 +826,8 @@ describe("豁免名单（按用户 + 按等级）", () => {
       minDownload: 0,
       seedSeconds: 3600,
       deadlineDays: 1,
+      requirement: "seed_time",
+      minRatio: 1,
       exemptUserIds: [user.userId],
       exemptClassSlugs: [],
     });

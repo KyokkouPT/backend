@@ -80,6 +80,9 @@ export type TorrentJoinRow = {
   files_count: number;
   promo: string;
   zero_bonus: number;
+  hr?: string | null;
+  /** 所在分区是否启用了 H&R 策略（由查询带上；没有就是 0）。 */
+  section_hnr_enabled?: number | null;
   seeders: number;
   leechers: number;
   completed: number;
@@ -137,6 +140,13 @@ export function toTorrentSummary(
     dead: row.dead_at !== null && row.dead_at !== undefined,
     favorite_count: Number(row.favorite_count ?? favoriteCount),
     zero_bonus: Number(row.zero_bonus) === 1,
+    // 把种子级覆盖与分区策略合起来算一次，前端不必再拿策略表。
+    ...(() => {
+      const mode = row.hr === "on" || row.hr === "off" ? row.hr : "inherit";
+      const sectionOn = Number(row.section_hnr_enabled ?? 0) === 1;
+      const enabled = mode === "off" ? false : mode === "on" ? true : sectionOn;
+      return { hnr: enabled, hnr_mode: mode };
+    })(),
     seeders: Number(row.seeders),
     leechers: Number(row.leechers),
     completed: Number(row.completed),

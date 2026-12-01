@@ -62,6 +62,8 @@ type SummaryRow = {
   anonymous: number;
   hot: number;
   dead_at: number | null;
+  hr: string;
+  section_hnr_enabled: number | null;
   /** 由 `favoriteCountsFor` 批量填充，不来自 SQL 列。 */
   favorite_count?: number;
 };
@@ -83,6 +85,14 @@ const SUMMARY_COLUMNS = [
   "t.anonymous as anonymous",
   "t.hot as hot",
   "t.dead_at as dead_at",
+  // 种子级 H&R 覆盖 + 该分区是否有启用的 H&R 策略（相关子查询，避免 join 膨胀）。
+  "t.hr as hr",
+  sql<number>`(
+    select case when count(*) > 0 then 1 else 0 end
+    from hnr_policies hp
+    where hp.enabled = 1
+      and (hp.section_id = t.section_id or hp.section_id is null)
+  )`.as("section_hnr_enabled"),
   "t.uploader_id as uploader_id",
   "s.slug as section_slug",
   "s.name as section_name",
@@ -128,6 +138,8 @@ function toSummary(
       anonymous: Number(row.anonymous ?? 0),
       hot: Number(row.hot ?? 0),
       dead_at: row.dead_at === null ? null : Number(row.dead_at),
+      hr: row.hr ?? "inherit",
+      section_hnr_enabled: Number(row.section_hnr_enabled ?? 0),
     },
     tags,
     viewerId !== null && row.uploader_id !== null && Number(row.uploader_id) === viewerId,
