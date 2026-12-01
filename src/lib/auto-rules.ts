@@ -53,7 +53,7 @@ export async function listAutoRules(db: Kysely<Database>): Promise<AutoRule[]> {
   return rows.map((row) => {
     let params: Record<string, unknown> = {};
     try {
-      const parsed: unknown = JSON.parse(row.params_json);
+      const parsed: unknown = JSON.parse(row.params_json ?? "{}");
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         params = parsed as Record<string, unknown>;
       }

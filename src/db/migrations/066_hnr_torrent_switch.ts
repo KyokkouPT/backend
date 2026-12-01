@@ -69,8 +69,15 @@ export const migration066: Migration = {
          * 预留 `class_demote` / `notify` / `warn`，后续加执行器时不必改表。
          */
         .addColumn("kind", "varchar(32)", (col) => col.notNull())
-        /** 条件参数（JSON），如 { threshold: 10 }。 */
-        .addColumn("params_json", "text", (col) => col.notNull().defaultTo("{}"))
+        /**
+         * 条件参数（JSON），如 { threshold: 10 }。
+         *
+         * **不能给 text 列设默认值**：MySQL/MariaDB 在严格模式下直接报
+         * `BLOB, TEXT, GEOMETRY or JSON column can't have a default value`，
+         * SQLite 却允许 —— 只有跑四库矩阵才会暴露。这里改成可空，
+         * 读取端把 null 当空参数处理（与 exchange_items.params_json 一致）。
+         */
+        .addColumn("params_json", "text")
         .addColumn("enabled", "integer", (col) => col.notNull().defaultTo(0))
         .addColumn("created_at", "bigint", (col) => col.notNull())
         .addColumn("updated_at", "bigint", (col) => col.notNull())

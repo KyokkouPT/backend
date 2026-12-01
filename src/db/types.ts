@@ -681,7 +681,8 @@ export interface AutoRulesTable {
   name: string;
   /** hnr_ban（已实现）；class_demote / notify / warn 预留。 */
   kind: string;
-  params_json: string;
+  /** JSON 参数；可空（text 列在 MySQL 下不能有默认值）。 */
+  params_json: string | null;
   enabled: number;
   created_at: number;
   updated_at: number;
