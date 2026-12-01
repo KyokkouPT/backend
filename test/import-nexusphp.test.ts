@@ -54,6 +54,33 @@ async function buildNexusSource(file: string): Promise<void> {
       uploaded integer default 0, downloaded integer default 0, seedtime integer default 0,
       completedat text
     );
+    create table comments (
+      id integer primary key, user integer, torrent integer, offer integer default 0,
+      added text, text text, ori_text text, anonymous text default 'no'
+    );
+    create table offers (
+      id integer primary key, userid integer, name text, descr text, added text,
+      allowedtime text, yeah integer default 0, against integer default 0,
+      category integer default 0, comments integer default 0,
+      allowed text default 'pending'
+    );
+    create table invites (
+      id integer primary key, inviter integer, invitee text, hash text, time_invited text,
+      valid integer default 1, invitee_register_uid integer,
+      invitee_register_email text, invitee_register_username text
+    );
+    create table medals (
+      id integer primary key, name text, description text, price integer default 0,
+      duration integer
+    );
+    create table user_medals (
+      id integer primary key, uid integer, medal_id integer, expire_at text
+    );
+    create table bonus_logs (
+      id integer primary key, uid integer, business_type integer,
+      old_total_value integer, value integer, new_total_value integer,
+      comment text, created_at text
+    );
   `);
   db.close();
 }
@@ -492,5 +519,210 @@ describe("旧密码可在登录时升级", () => {
     expect(
       await ctx.db.selectFrom("legacy_passwords").select("id").where("user_id", "=", inserted.id).execute(),
     ).toHaveLength(1);
+  });
+});
+
+describe("评论 / 求种 / 邀请 / 勋章 / 魔力流水", () => {
+  async function insertSource(table: string, row: Record<string, unknown>): Promise<void> {
+    await (source as unknown as Kysely<Record<string, unknown>>)
+      .insertInto(table as never)
+      .values(row as never)
+      .execute();
+  }
+
+  it("导入种子评论，跳过候选评论", async () => {
+    await insertSource("comments", {
+      id: 1,
+      user: 100,
+      torrent: 500,
+      offer: 0,
+      added: "2024-07-01 10:00:00",
+      text: "这条影评很有用",
+      anonymous: "no",
+    });
+    await insertSource("comments", {
+      id: 2,
+      user: 100,
+      torrent: 0,
+      offer: 9,
+      added: "2024-07-01 10:00:00",
+      text: "候选评论",
+      anonymous: "no",
+    });
+
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.comments.imported).toBe(1);
+    expect(report.comments.skipped).toBe(1);
+
+    const row = await target
+      .selectFrom("comments")
+      .select(["body"])
+      .where("body", "=", "这条影评很有用")
+      .executeTakeFirstOrThrow();
+    expect(row.body).toContain("影评");
+  });
+
+  it("只导入 allowed 的求种，且不伪造悬赏", async () => {
+    await insertSource("offers", {
+      id: 1,
+      userid: 100,
+      name: "求一部老片",
+      descr: "1998 年的",
+      added: "2024-07-02 10:00:00",
+      yeah: 20,
+      against: 1,
+      allowed: "allowed",
+    });
+    await insertSource("offers", {
+      id: 2,
+      userid: 100,
+      name: "还在投票的",
+      added: "2024-07-02 10:00:00",
+      yeah: 2,
+      against: 0,
+      allowed: "pending",
+    });
+
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.requests.imported).toBe(1);
+    expect(report.requests.skipped).toBe(1);
+
+    const row = await target
+      .selectFrom("requests")
+      .select(["title", "bounty_bonus", "status"])
+      .where("title", "=", "求一部老片")
+      .executeTakeFirstOrThrow();
+    // 旧站没有悬赏托管，不能凭空造魔力
+    expect(Number(row.bounty_bonus)).toBe(0);
+    expect(row.status).toBe("open");
+  });
+
+  it("导入邀请，已用过的标记为 used 并挂到受邀人", async () => {
+    await insertSource("invites", {
+      id: 1,
+      inviter: 100,
+      invitee: "someone",
+      hash: "abcdef0123456789abcdef0123456789",
+      time_invited: "2024-07-03 10:00:00",
+      valid: 1,
+      invitee_register_uid: 101,
+      invitee_register_email: "b@example.com",
+      invitee_register_username: "banneduser",
+    });
+
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.invites.imported).toBe(1);
+
+    const row = await target
+      .selectFrom("invites")
+      .select(["code", "status", "invited_user_id"])
+      .where("code", "=", "ABCDEF0123456789ABCDEF0123456789")
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("used");
+    expect(row.invited_user_id).not.toBeNull();
+
+    const invitee = await target
+      .selectFrom("users")
+      .select("username")
+      .where("id", "=", Number(row.invited_user_id))
+      .executeTakeFirstOrThrow();
+    expect(invitee.username).toBe("banneduser");
+  });
+
+  it("导入勋章定义与发放记录，不带旧站加成倍率", async () => {
+    await insertSource("medals", {
+      id: 7,
+      name: "老站勋章",
+      description: "从旧站带过来的",
+      price: 1000,
+      duration: 30 * 86_400,
+    });
+    await insertSource("user_medals", { id: 1, uid: 100, medal_id: 7, expire_at: null });
+
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.medals.imported).toBeGreaterThanOrEqual(1);
+
+    const medal = await target
+      .selectFrom("medals")
+      .select(["name", "bonus_multiplier", "duration_days"])
+      .where("slug", "=", "nexus-7")
+      .executeTakeFirstOrThrow();
+    expect(medal.name).toBe("老站勋章");
+    // 旧站的经济参数不搬过来，默认无加成
+    expect(Number(medal.bonus_multiplier)).toBe(1);
+    expect(Number(medal.duration_days)).toBe(30);
+
+    const granted = await target
+      .selectFrom("user_medals")
+      .select(["source"])
+      .where("medal_id", "=", Number(
+        (await target.selectFrom("medals").select("id").where("slug", "=", "nexus-7").executeTakeFirstOrThrow()).id,
+      ))
+      .executeTakeFirstOrThrow();
+    expect(granted.source).toBe("import");
+  });
+
+  it("导入魔力流水并映射 business_type", async () => {
+    await insertSource("bonus_logs", {
+      id: 1,
+      uid: 100,
+      business_type: 10000,
+      old_total_value: 100,
+      value: 50,
+      new_total_value: 150,
+      comment: "做种所得",
+      created_at: "2024-07-04 10:00:00",
+    });
+    await insertSource("bonus_logs", {
+      id: 2,
+      uid: 100,
+      business_type: 6,
+      old_total_value: 150,
+      value: -100,
+      new_total_value: 50,
+      comment: "换上传",
+      created_at: "2024-07-04 11:00:00",
+    });
+
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.bonusLedger.imported).toBe(2);
+
+    const rows = await target
+      .selectFrom("bonus_ledger")
+      .select(["kind", "delta", "balance_after"])
+      .where("ref_type", "=", "import")
+      .orderBy("id", "asc")
+      .execute();
+    expect(rows.map((row) => row.kind)).toEqual(["seeding", "upload_add"]);
+    expect(Number(rows[0]!.delta)).toBe(50);
+    expect(Number(rows[1]!.delta)).toBe(-100);
+    expect(Number(rows[1]!.balance_after)).toBe(50);
+  });
+
+  it("重复导入这五类都不重复写", async () => {
+    const report = await importFromNexusPhp(source, target, options());
+    expect(report.comments.imported).toBe(0);
+    expect(report.requests.imported).toBe(0);
+    expect(report.invites.imported).toBe(0);
+    expect(report.medals.imported).toBe(0);
+    expect(report.bonusLedger.imported).toBe(0);
+  });
+
+  it("dry-run 时不写这五类", async () => {
+    const before = {
+      comments: await target.selectFrom("comments").select("id").execute(),
+      requests: await target.selectFrom("requests").select("id").execute(),
+      invites: await target.selectFrom("invites").select("id").execute(),
+      medals: await target.selectFrom("medals").select("id").execute(),
+      ledger: await target.selectFrom("bonus_ledger").select("id").execute(),
+    };
+
+    await importFromNexusPhp(source, target, options({ dryRun: true }));
+
+    expect(await target.selectFrom("comments").select("id").execute()).toHaveLength(before.comments.length);
+    expect(await target.selectFrom("requests").select("id").execute()).toHaveLength(before.requests.length);
+    expect(await target.selectFrom("invites").select("id").execute()).toHaveLength(before.invites.length);
+    expect(await target.selectFrom("medals").select("id").execute()).toHaveLength(before.medals.length);
+    expect(await target.selectFrom("bonus_ledger").select("id").execute()).toHaveLength(before.ledger.length);
   });
 });

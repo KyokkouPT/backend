@@ -67,6 +67,60 @@ export type NexusSnatchRow = {
   completedat: string | null;
 };
 
+export type NexusCommentRow = {
+  id: number;
+  user: number;
+  torrent: number;
+  offer: number;
+  added: string | null;
+  text: string | null;
+  ori_text: string | null;
+  anonymous: string;
+};
+
+export type NexusOfferRow = {
+  id: number;
+  userid: number;
+  name: string;
+  descr: string | null;
+  added: string | null;
+  allowedtime: string | null;
+  yeah: number;
+  against: number;
+  allowed: string;
+};
+
+export type NexusInviteRow = {
+  id: number;
+  inviter: number;
+  invitee: string;
+  hash: string;
+  time_invited: string | null;
+  valid: number;
+  invitee_register_uid: number | null;
+  invitee_register_email: string | null;
+  invitee_register_username: string | null;
+};
+
+export type NexusMedalRow = {
+  id: number;
+  name: string;
+  description: string | null;
+  price: number;
+  duration: number | null;
+};
+
+export type NexusBonusLogRow = {
+  id: number;
+  uid: number;
+  business_type: number;
+  old_total_value: number;
+  value: number;
+  new_total_value: number;
+  comment: string | null;
+  created_at: string;
+};
+
 export type ImportOptions = {
   /** NexusPHP 的 torrents/ 目录；没有就无法导入种子。 */
   torrentsDir: string | null;
@@ -87,6 +141,11 @@ export type ImportReport = {
   users: { imported: number; skipped: number; legacyPasswords: number };
   torrents: { imported: number; skipped: number; missingFile: number; duplicate: number };
   snatches: { imported: number; skipped: number };
+  comments: { imported: number; skipped: number };
+  requests: { imported: number; skipped: number };
+  invites: { imported: number; skipped: number };
+  medals: { imported: number; skipped: number };
+  bonusLedger: { imported: number; skipped: number };
   /** 跳过原因汇总，便于人工核对。 */
   problems: string[];
 };
@@ -155,6 +214,11 @@ export async function importFromNexusPhp(
     users: { imported: 0, skipped: 0, legacyPasswords: 0 },
     torrents: { imported: 0, skipped: 0, missingFile: 0, duplicate: 0 },
     snatches: { imported: 0, skipped: 0 },
+    comments: { imported: 0, skipped: 0 },
+    requests: { imported: 0, skipped: 0 },
+    invites: { imported: 0, skipped: 0 },
+    medals: { imported: 0, skipped: 0 },
+    bonusLedger: { imported: 0, skipped: 0 },
     problems: [],
   };
 
@@ -447,5 +511,409 @@ export async function importFromNexusPhp(
     report.snatches.imported += 1;
   }
 
+  /* ---------------- 评论 ---------------- */
+  // NexusPHP 的 comments 同时承载种子评论（torrent>0）和候选评论（offer>0）。
+  // 候选评论在目标站没有对应物（我们的求种是另一个模型），直接跳过并计数。
+  const commentQuery = source.selectFrom("comments" as never).select([
+    "id",
+    "user",
+    "torrent",
+    "offer",
+    "added",
+    "text",
+    "ori_text",
+    "anonymous",
+  ] as never);
+  const comments = (await (options.limit ? commentQuery.limit(options.limit) : commentQuery).execute()) as unknown as NexusCommentRow[];
+
+  for (const row of comments) {
+    if (Number(row.offer ?? 0) > 0) {
+      report.comments.skipped += 1;
+      continue;
+    }
+
+    const newUser = userIdMap.get(Number(row.user));
+    const newTorrent = torrentIdMap.get(Number(row.torrent));
+    if (newUser === undefined || newTorrent === undefined || newUser < 1 || newTorrent < 1) {
+      report.comments.skipped += 1;
+      continue;
+    }
+
+    const body = String(row.text ?? row.ori_text ?? "").trim();
+    if (body.length === 0) {
+      report.comments.skipped += 1;
+      continue;
+    }
+
+    if (options.dryRun) {
+      report.comments.imported += 1;
+      continue;
+    }
+
+    // 幂等：同用户 + 同种子 + 同时间点视为同一条（旧站没有稳定的外部 id 可用）。
+    const duplicateComment = await target
+      .selectFrom("comments")
+      .select("id")
+      .where("torrent_id", "=", newTorrent)
+      .where("user_id", "=", newUser)
+      .where("created_at", "=", epoch(row.added))
+      .executeTakeFirst();
+    if (duplicateComment) {
+      report.comments.skipped += 1;
+      continue;
+    }
+
+    await target
+      .insertInto("comments")
+      .values({
+        torrent_id: newTorrent,
+        user_id: newUser,
+        parent_id: null,
+        body: body.slice(0, 4000),
+        edited_at: null,
+        edited_by: null,
+        deleted_at: null,
+        deleted_by: null,
+        delete_reason: null,
+        created_at: epoch(row.added),
+      })
+      .execute();
+    report.comments.imported += 1;
+  }
+
+  /* ---------------- 求种（offers） ---------------- */
+  // 只导 allowed 的：pending 还在投票、denied 已被驳回，导入过去只会制造噪音。
+  const offerQuery = source.selectFrom("offers" as never).select([
+    "id",
+    "userid",
+    "name",
+    "descr",
+    "added",
+    "allowedtime",
+    "yeah",
+    "against",
+    "allowed",
+  ] as never);
+  const offers = (await (options.limit ? offerQuery.limit(options.limit) : offerQuery).execute()) as unknown as NexusOfferRow[];
+
+  for (const row of offers) {
+    const newUser = userIdMap.get(Number(row.userid));
+    if (newUser === undefined || newUser < 1) {
+      report.requests.skipped += 1;
+      continue;
+    }
+    if (row.allowed !== "allowed") {
+      report.requests.skipped += 1;
+      continue;
+    }
+
+    const title = String(row.name ?? "").trim();
+    if (title.length === 0) {
+      report.requests.skipped += 1;
+      continue;
+    }
+
+    if (options.dryRun) {
+      report.requests.imported += 1;
+      continue;
+    }
+
+    const exists = await target
+      .selectFrom("requests")
+      .select("id")
+      .where("user_id", "=", newUser)
+      .where("title", "=", title.slice(0, 190))
+      .executeTakeFirst();
+    if (exists) {
+      report.requests.skipped += 1;
+      continue;
+    }
+
+    // NexusPHP 的求种没有悬赏托管，所以 bounty 记 0（不是把投票数当魔力）。
+    await target
+      .insertInto("requests")
+      .values({
+        user_id: newUser,
+        title: title.slice(0, 190),
+        description: row.descr ?? null,
+        category_id: null,
+        bounty_bonus: 0,
+        status: "open",
+        created_at: epoch(row.added),
+        resolved_at: null,
+        fulfilled_by: null,
+        deadline_at: null,
+        reject_reason: null,
+      })
+      .execute();
+    report.requests.imported += 1;
+  }
+
+  /* ---------------- 邀请 ---------------- */
+  const inviteQuery = source.selectFrom("invites" as never).select([
+    "id",
+    "inviter",
+    "invitee",
+    "hash",
+    "time_invited",
+    "valid",
+    "invitee_register_uid",
+    "invitee_register_email",
+    "invitee_register_username",
+  ] as never);
+  const invites = (await (options.limit ? inviteQuery.limit(options.limit) : inviteQuery).execute()) as unknown as NexusInviteRow[];
+
+  for (const row of invites) {
+    const inviter = userIdMap.get(Number(row.inviter));
+    if (inviter === undefined || inviter < 1) {
+      report.invites.skipped += 1;
+      continue;
+    }
+
+    const code = String(row.hash ?? "").trim().toUpperCase();
+    if (code.length === 0) {
+      report.invites.skipped += 1;
+      continue;
+    }
+
+    if (options.dryRun) {
+      report.invites.imported += 1;
+      continue;
+    }
+
+    const exists = await target
+      .selectFrom("invites")
+      .select("id")
+      .where("code", "=", code.slice(0, 32))
+      .executeTakeFirst();
+    if (exists) {
+      report.invites.skipped += 1;
+      continue;
+    }
+
+    // valid=1 且没被用过 → unused；被用过 → used，并尽量挂到导入的邀请人账号上。
+    const registeredUid =
+      row.invitee_register_uid === null ? null : (userIdMap.get(Number(row.invitee_register_uid)) ?? null);
+    const used = Number(row.valid ?? 1) !== 1 || registeredUid !== null;
+
+    await target
+      .insertInto("invites")
+      .values({
+        code: code.slice(0, 32),
+        inviter_id: inviter,
+        invited_user_id: used ? registeredUid : null,
+        status: used ? "used" : "unused",
+        note: `从 NexusPHP 导入（原 invitee=${String(row.invitee ?? "")}）`.slice(0, 200),
+        expires_at: epoch(row.time_invited) + 30 * 86_400_000,
+        created_at: epoch(row.time_invited),
+        used_at: used ? epoch(row.time_invited) : null,
+        email: row.invitee_register_email ? String(row.invitee_register_email).slice(0, 190) : null,
+        username: row.invitee_register_username
+          ? String(row.invitee_register_username).slice(0, 64)
+          : null,
+      })
+      .execute();
+    report.invites.imported += 1;
+  }
+
+  /* ---------------- 勋章 ---------------- */
+  // 先导定义（medals），再导发放记录（user_medals）。
+  // NexusPHP 的勋章只有名字/描述/图片；我们多一个 slug 与加成倍率。
+  const medalQuery = source
+    .selectFrom("medals" as never)
+    .select(["id", "name", "description", "price", "duration"] as never);
+  const medals = (await (options.limit ? medalQuery.limit(options.limit) : medalQuery).execute()) as unknown as NexusMedalRow[];
+  const medalIdMap = new Map<number, number>();
+
+  for (const row of medals) {
+    const name = String(row.name ?? "").trim();
+    if (name.length === 0) {
+      report.medals.skipped += 1;
+      continue;
+    }
+    const slug = `nexus-${String(row.id)}`;
+
+    if (options.dryRun) {
+      report.medals.imported += 1;
+      medalIdMap.set(Number(row.id), -1);
+      continue;
+    }
+
+    const existing = await target
+      .selectFrom("medals")
+      .select("id")
+      .where("slug", "=", slug)
+      .executeTakeFirst();
+    if (existing) {
+      medalIdMap.set(Number(row.id), Number(existing.id));
+      report.medals.skipped += 1;
+      continue;
+    }
+
+    const inserted = await target
+      .insertInto("medals")
+      .values({
+        slug,
+        name: name.slice(0, 64),
+        description: row.description ? String(row.description).slice(0, 500) : null,
+        color: null,
+        // 不把旧站的加成带过来：那是另一套经济参数，强行映射会改变魔力产出。
+        bonus_multiplier: 1,
+        // 0 = 永久（与 MedalsTable 的约定一致）。
+        duration_days:
+          row.duration === null || Number(row.duration) <= 0
+            ? 0
+            : Math.max(1, Math.round(Number(row.duration) / 86_400)),
+        enabled: 1,
+        display_order: 100,
+        created_at: Date.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    medalIdMap.set(Number(row.id), Number(inserted.id));
+    report.medals.imported += 1;
+  }
+
+  if (!options.dryRun && medalIdMap.size > 0) {
+    const grants = (await source
+      .selectFrom("user_medals" as never)
+      .select(["uid", "medal_id", "expire_at"] as never)
+      .execute()) as unknown as { uid: number; medal_id: number; expire_at: string | null }[];
+
+    for (const grant of grants) {
+      const newUser = userIdMap.get(Number(grant.uid));
+      const newMedal = medalIdMap.get(Number(grant.medal_id));
+      if (newUser === undefined || newMedal === undefined || newUser < 1 || newMedal < 1) {
+        report.medals.skipped += 1;
+        continue;
+      }
+
+      const exists = await target
+        .selectFrom("user_medals")
+        .select("id")
+        .where("user_id", "=", newUser)
+        .where("medal_id", "=", newMedal)
+        .executeTakeFirst();
+      if (exists) {
+        report.medals.skipped += 1;
+        continue;
+      }
+
+      await target
+        .insertInto("user_medals")
+        .values({
+          user_id: newUser,
+          medal_id: newMedal,
+          granted_at: Date.now(),
+          expires_at: grant.expire_at ? epoch(grant.expire_at) : null,
+          worn: 0,
+          source: "import",
+          note: "从 NexusPHP 导入",
+        })
+        .execute();
+      report.medals.imported += 1;
+    }
+  }
+
+  /* ---------------- 魔力流水 ---------------- */
+  // NexusPHP 记的是「变动前后余额」；我们的 balance_after 可以直接对上。
+  const bonusQuery = source.selectFrom("bonus_logs" as never).select([
+    "id",
+    "uid",
+    "business_type",
+    "old_total_value",
+    "value",
+    "new_total_value",
+    "comment",
+    "created_at",
+  ] as never);
+  const bonusLogs = (await (options.limit ? bonusQuery.limit(options.limit) : bonusQuery).execute()) as unknown as NexusBonusLogRow[];
+
+  for (const row of bonusLogs) {
+    const newUser = userIdMap.get(Number(row.uid));
+    if (newUser === undefined || newUser < 1) {
+      report.bonusLedger.skipped += 1;
+      continue;
+    }
+
+    const delta = Number(row.value ?? 0);
+    if (delta === 0) {
+      report.bonusLedger.skipped += 1;
+      continue;
+    }
+
+    if (options.dryRun) {
+      report.bonusLedger.imported += 1;
+      continue;
+    }
+
+    // 幂等：ref_id 存的就是旧站 bonus_logs.id，重复导入直接跳过。
+    const duplicateLog = await target
+      .selectFrom("bonus_ledger")
+      .select("id")
+      .where("ref_type", "=", "import")
+      .where("ref_id", "=", String(row.id))
+      .executeTakeFirst();
+    if (duplicateLog) {
+      report.bonusLedger.skipped += 1;
+      continue;
+    }
+
+    await target
+      .insertInto("bonus_ledger")
+      .values({
+        user_id: newUser,
+        kind: nexusBonusKind(Number(row.business_type)),
+        delta,
+        // 用旧站的「变动后余额」：流水才接得上。后续结算从 users.bonus 重新开始。
+        balance_after: Number(row.new_total_value ?? 0),
+        ref_type: "import",
+        ref_id: String(row.id),
+        note: row.comment ? String(row.comment).slice(0, 200) : "从 NexusPHP 导入",
+        created_at: epoch(row.created_at),
+      })
+      .execute();
+    report.bonusLedger.imported += 1;
+  }
+
   return report;
 }
+
+/** NexusPHP 的 business_type → 我们的流水 kind（对不上就归到 import）。 */
+function nexusBonusKind(businessType: number): string {
+  switch (businessType) {
+    case 1:
+      return "hnr_clear";
+    case 2:
+    case 18:
+      return "medal";
+    case 6:
+      return "upload_add";
+    case 7:
+      return "invite_add";
+    case 8:
+      return "title_set";
+    case 10:
+      return "gift_sent";
+    case 14:
+      return "download_reduce";
+    case 16:
+      return "rainbow_id";
+    case 17:
+      return "username_change";
+    case 19:
+      return "torrent_purchase";
+    case 23:
+      return "claim_deduct";
+    case 1003:
+      return "gift_received";
+    case 1006:
+      return "claim_reward";
+    case 10000:
+      return "seeding";
+    default:
+      return businessType >= 10000 ? "seeding" : "import";
+  }
+}
+

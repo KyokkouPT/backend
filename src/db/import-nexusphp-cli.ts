@@ -101,6 +101,11 @@ async function main(): Promise<void> {
         `缺文件 ${report.torrents.missingFile} · 其它跳过 ${report.torrents.skipped - report.torrents.missingFile}`,
     );
     console.log(`下载记录：新增 ${report.snatches.imported} · 跳过 ${report.snatches.skipped}`);
+    console.log(`评论：新增 ${report.comments.imported} · 跳过 ${report.comments.skipped}`);
+    console.log(`求种：新增 ${report.requests.imported} · 跳过 ${report.requests.skipped}`);
+    console.log(`邀请：新增 ${report.invites.imported} · 跳过 ${report.invites.skipped}`);
+    console.log(`勋章：新增 ${report.medals.imported} · 跳过 ${report.medals.skipped}`);
+    console.log(`魔力流水：新增 ${report.bonusLedger.imported} · 跳过 ${report.bonusLedger.skipped}`);
 
     if (report.problems.length > 0) {
       console.log("\n需要注意的条目：");
