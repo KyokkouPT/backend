@@ -11,6 +11,13 @@
 
 # ${KYOU_SHARED_SECRET} 由容器启动时的 envsubst 注入（nginx 官方镜像的 templates 机制）。
 # 注意：本文件里除它之外**不能出现** ${...} 形式，否则 envsubst 会把它一起替换掉。
+
+# 密钥要参与 map 匹配，必须先把哈希桶调大：默认 64 字节装不下
+# 32 字节 hex（64 字符）的密钥，nginx 会直接 `could not build map_hash` 启动失败。
+# 放在 conf.d 顶层：http 上下文允许，且必须先于使用它的 map。
+map_hash_bucket_size 128;
+map_hash_max_size 8192;
+
 map $http_x_kyou_secret $kyou_secret_ok {
   default 0;
   "${KYOU_SHARED_SECRET}" 1;

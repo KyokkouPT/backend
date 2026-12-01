@@ -10,3 +10,7 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 .pnpm-store/
+
+# 部署用的真实环境变量（含 SESSION_SECRET / 共享密钥），只提交 .example
+deploy/env/*
+!deploy/env/*.example
